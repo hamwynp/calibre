@@ -1,7 +1,7 @@
 import "./styles.css";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { CalEvent, Calendar, CalendarProvider, Task } from "./types";
-import { addDays, hoursOf, mondayOf, monthName, startOfDay, weekTitle, DAYS, sameDay } from "./dates";
+import type { CalEvent, Calendar, CalendarProvider, EditSource, Task } from "./types";
+import { addDays, addMonths, fmtWhen, hoursOf, monthName, rollover, setHour24, startOfDay, weekStartOf, weekTitle, DAYS, sameDay, type View } from "./dates";
 import { hourPx, renderGrid, resetZoom, stepZoom, stripHeight } from "./grid";
 import { renderSidebar } from "./sidebar";
 import { createPicker } from "./picker";
@@ -17,21 +17,28 @@ import { loadCollapsed, loadDismissed, loadHiddenCalendars, loadSettings, loadSi
 import { initForm } from "./form";
 import { createHelp } from "./help";
 import { menuOpen, showMenu } from "./contextmenu";
-import { navItems, type NavItem } from "./nav";
+import { navItems, navKey, type NavItem } from "./nav";
 import { createConfirm } from "./confirm";
+import { createGoto } from "./goto";
+import { clockOf, dragging, lengthOf } from "./dragcreate";
+import { applyTheme } from "./theme";
 import { $ } from "./ui";
-
-type View = "week" | "day" | "month" | "list";
 
 const provider: CalendarProvider = inTauri() ? new GoogleProvider() : new DemoProvider();
 
 let view: View = "week";
-/** The date being looked at: week = the week containing it, day = that day, month = its month. */
+/** The date being looked at: week = the week containing it, day = that day, month = the selected day. */
 let anchor = startOfDay(new Date());
 let events: CalEvent[] = [];
 let tasks: Task[] = [];
 let calendars: Calendar[] = [];
 let syncing = 0;
+/** What a slow action is doing right now ("Deleting…"), shown in the header. */
+let busy = "";
+/** Waiting for events the cache doesn't have. */
+let loading = false;
+/** The day the app thinks it is, to notice midnight passing. */
+let lastToday = startOfDay(new Date());
 
 // list view state (same model as the dashboard: one cursor, multi-select, dismiss + undo)
 let dismissed = loadDismissed();
@@ -48,6 +55,8 @@ let hidden = loadHiddenCalendars();
 let collapsed = loadCollapsed();
 let sidebarShown = loadSidebarShown();
 let settings = loadSettings();
+setHour24(settings.hour24);
+applyTheme(settings.theme);
 let miniMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
 let lastAnchorMonth = `${anchor.getFullYear()}-${anchor.getMonth()}`;
 
@@ -58,19 +67,59 @@ const today = (): Date => startOfDay(new Date());
 // ---------- errors / sign-in ----------
 const msgOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
+let noticeTimer = 0;
+/** A short-lived message in the header (click it to dismiss). */
+function notify(message: string): void {
+  const box = $("calerr");
+  box.textContent = "⚠ " + message;
+  box.hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (box.hidden = true), 10_000);
+}
+$("calerr").addEventListener("click", () => ($("calerr").hidden = true));
+
+/** The sign-in card was offered (or declined) for the current failure: don't keep reopening it. */
+let signInPrompted = false;
+
 /** Errors starting with "SIGN_IN:" open the sign-in card; everything else shows in the header. */
 function showError(e: unknown): void {
   const m = msgOf(e);
   if (m.startsWith("SIGN_IN: ")) {
-    $("calerr").textContent = "";
-    signin.open(m);
+    signInPrompted = true;
+    if (!signin.isOpen()) signin.open(m);
     return;
   }
-  $("calerr").textContent = "⚠ " + m;
+  notify(m);
+}
+
+/** A background sync can find the sign-in expired: offer to sign in again, once. */
+function promptSignIn(): void {
+  const error = provider.syncStatus?.().error;
+  if (!error?.startsWith("SIGN_IN: ")) {
+    if (!error) signInPrompted = false;
+  } else if (!signInPrompted && !modalOpen()) showError(error);
+}
+
+/** The header line: what is happening, or how fresh the events are. */
+function renderStatus(): void {
+  const s = provider.syncStatus?.();
+  const when = s?.syncedAt ? fmtWhen(new Date(s.syncedAt), new Date()) : "";
+  let text = "";
+  let kind = "";
+  if (busy || syncing > 0) [text, kind] = [busy || "Syncing…", " busy"];
+  else if (s?.error?.startsWith("SIGN_IN: ")) [text, kind] = ["⚠ Not signed in - press r to sign in", " err"];
+  else if (s?.error) [text, kind] = [`⚠ ${s.error}` + (when ? ` · showing events from ${when}` : ""), " err"];
+  else if (s?.failed.length) [text, kind] = [`⚠ Couldn't load ${s.failed.join(", ")}`, " err"];
+  else if (when) text = "Updated " + when;
+  const box = $("sync");
+  box.textContent = box.title = text;
+  box.className = "sync" + kind;
+  $("loading").hidden = !(loading && syncing > 0 && !events.length);
 }
 
 const signin = createSignIn({
   signIn: async () => provider.auth?.signIn(),
+  cancel: async () => provider.auth?.cancelSignIn(),
   onDone: () => void refreshAll(),
 });
 
@@ -89,28 +138,29 @@ function signOutClicked(): void {
   }
   confirmSignOut = false;
   clearTimeout(confirmTimer);
-  void provider.auth?.signOut().then(() => {
+  provider.auth?.signOut().then(() => {
+    loadSeq++; // drop events still on their way for the old account
     events = [];
     calendars = [];
     render("keep");
+    signInPrompted = true;
     signin.open("You're signed out. Sign in again to see your calendar.");
-  });
+  }, showError);
 }
 
 // ---------- what range does each view need? ----------
+const weekStart = (): Date => weekStartOf(anchor, settings.weekStart);
+
 function weekDays(): Date[] {
-  const m = mondayOf(anchor);
-  return Array.from({ length: 7 }, (_, i) => addDays(m, i));
+  const first = weekStart();
+  return Array.from({ length: 7 }, (_, i) => addDays(first, i));
 }
 
 function range(): { from: Date; to: Date } {
-  if (view === "week") {
-    const m = mondayOf(anchor);
-    return { from: m, to: addDays(m, 7) };
-  }
+  if (view === "week") return { from: weekStart(), to: addDays(weekStart(), 7) };
   if (view === "day") return { from: anchor, to: addDays(anchor, 1) };
   if (view === "month") {
-    const c = monthCells(anchor);
+    const c = monthCells(anchor, settings.weekStart);
     return { from: c[0]!, to: addDays(c[41]!, 1) };
   }
   return { from: today(), to: addDays(today(), 120) };
@@ -121,7 +171,7 @@ function offsetLabel(): string {
   const t = today();
   let n = 0;
   let unit = "w";
-  if (view === "week") n = Math.round((mondayOf(anchor).getTime() - mondayOf(t).getTime()) / (7 * 86_400_000));
+  if (view === "week") n = Math.round((weekStart().getTime() - weekStartOf(t, settings.weekStart).getTime()) / (7 * 86_400_000));
   else if (view === "day") {
     n = Math.round((anchor.getTime() - t.getTime()) / 86_400_000);
     unit = "d";
@@ -132,16 +182,16 @@ function offsetLabel(): string {
   return n === 0 ? "" : `${n > 0 ? "+" : ""}${n}${unit}`;
 }
 
-/** Shamsi month name(s) the visible range covers. */
+/** Shamsi month name(s) and year the visible range covers. */
 function subtitleFor(): string {
-  if (view === "month") return jalaliMonthLabel(new Date(anchor.getFullYear(), anchor.getMonth(), 1), new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0));
-  if (view === "week") return jalaliMonthLabel(mondayOf(anchor), addDays(mondayOf(anchor), 6));
-  if (view === "day") return jalaliMonthLabel(anchor, anchor);
+  if (view === "month") return jalaliMonthLabel(new Date(anchor.getFullYear(), anchor.getMonth(), 1), new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0), true);
+  if (view === "week") return jalaliMonthLabel(weekStart(), addDays(weekStart(), 6), true);
+  if (view === "day") return jalaliMonthLabel(anchor, anchor, true);
   return "";
 }
 
 function titleFor(): string {
-  if (view === "week") return weekTitle(mondayOf(anchor));
+  if (view === "week") return weekTitle(weekStart());
   if (view === "day") return `${DAYS[anchor.getDay()]}, ${monthName(anchor.getMonth())} ${anchor.getDate()}, ${anchor.getFullYear()}`;
   if (view === "month") return `${monthName(anchor.getMonth())} ${anchor.getFullYear()}`;
   return "Upcoming";
@@ -151,6 +201,8 @@ function titleFor(): string {
 type ScrollMode = "keep" | "top" | "now";
 
 function render(mode: ScrollMode): void {
+  renderStatus();
+  if (dragging()) return; // redrawing would cut off the drag
   const now = new Date();
   const shown = events.filter((e) => !hidden.has(e.calendarId));
   const grid = view === "week" || view === "day";
@@ -164,7 +216,6 @@ function render(mode: ScrollMode): void {
   const pill = $("weekhint");
   pill.hidden = off === "";
   pill.textContent = off;
-  $("sync").textContent = syncing > 0 ? "Syncing…" : "";
 
   // sidebar: the mini calendar follows the main view's month unless you browsed it yourself
   const am = `${anchor.getFullYear()}-${anchor.getMonth()}`;
@@ -180,6 +231,7 @@ function render(mode: ScrollMode): void {
       mini: miniMonth,
       now,
       shamsi: settings.shamsi,
+      weekStart: settings.weekStart,
       calendars,
       hidden,
       collapsed,
@@ -204,16 +256,29 @@ function render(mode: ScrollMode): void {
   if (grid) {
     const keepTop = scroller.scrollTop;
     const days = view === "week" ? weekDays() : [anchor];
-    const stripH = renderGrid({ days, events: shown, tasks, colorOf, now, shamsi: settings.shamsi, cursor: kcur, onEventMenu: eventMenu });
+    const stripH = renderGrid({
+      days,
+      events: shown,
+      tasks,
+      colorOf,
+      now,
+      shamsi: settings.shamsi,
+      hour24: settings.hour24,
+      cursor: kcur,
+      onEventMenu: eventMenu,
+      onEventOpen: openEvent,
+      onCreateTimed: (day, slot) => form.openSlot({ date: day, start: clockOf(slot.start), len: lengthOf(slot.len) }),
+      onCreateAllDay: (first, last) => form.openSlot({ date: first, start: "", len: String(Math.round((last.getTime() - first.getTime()) / 86_400_000) + 1) }),
+    });
     if (mode === "top") scroller.scrollTop = 0;
     else if (mode === "now") scroller.scrollTop = Math.max(0, stripH + hoursOf(now) * hourPx() - scroller.clientHeight / 2);
     else scroller.scrollTop = keepTop;
   } else if (view === "month") {
-    renderMonth({ anchor, events: shown, tasks, colorOf, now, shamsi: settings.shamsi, cursor: kcur, onEventMenu: eventMenu, onPick: (d) => setView("day", d) });
+    renderMonth({ anchor, events: shown, tasks, colorOf, now, shamsi: settings.shamsi, weekStart: settings.weekStart, cursor: kcur, onEventMenu: eventMenu, onEventOpen: openEvent, onPick: (d) => setView("day", d) });
   } else {
-    rows = buildRows(shown, tasks, dismissed, now, colorOf, "#a2cffe");
+    rows = buildRows(shown, tasks, dismissed, now, colorOf, "var(--accent)");
     cursor = Math.max(0, Math.min(cursor, rows.length - 1));
-    renderList({ rows, cursor, selected, tasks, now, onClick: (i) => ((cursor = i), render("keep")), onMenu: eventMenu });
+    renderList({ rows, cursor, selected, tasks, now, onClick: (i) => ((cursor = i), render("keep")), onOpen: (ev) => void startEdit(ev), onMenu: eventMenu });
   }
 }
 
@@ -224,24 +289,57 @@ function showsToday(): boolean {
   return r.from <= t && t < r.to;
 }
 
+/** Take the provider's latest calendar list (it may have been refreshed along with events). */
+function syncCalendars(): void {
+  const cached = provider.cachedCalendars();
+  if (cached.length) calendars = cached;
+}
+
 let loadSeq = 0;
-async function load(mode: ScrollMode): Promise<void> {
+/** Show a range: what's cached at once, then the provider's answer. */
+async function load(mode: ScrollMode, force = false): Promise<void> {
   const seq = ++loadSeq;
   syncing++;
-  render("keep");
+  const r = range();
+  const peek = provider.peekEvents?.(r.from, r.to);
+  if (peek) events = peek.events;
+  loading = !peek?.complete;
+  // with everything cached the view can be placed right away (and is then left alone)
+  render(peek?.complete ? mode : "keep");
   try {
-    const r = range();
-    const evs = await provider.listEvents(r.from, r.to);
-    if (seq !== loadSeq) return; // a newer navigation superseded this one
-    events = evs;
-    $("calerr").textContent = "";
+    const evs = await provider.listEvents(r.from, r.to, force);
+    if (seq === loadSeq) events = evs; // else a newer navigation superseded this one
   } catch (e) {
-    if (seq === loadSeq) showError(e);
+    // a provider with a sync status shows the reason in the header; sign-in needs the card
+    if (seq === loadSeq && (!provider.syncStatus || msgOf(e).startsWith("SIGN_IN: "))) showError(e);
   } finally {
     syncing--;
   }
-  if (seq === loadSeq) render(mode);
-  else render("keep");
+  syncCalendars();
+  render(seq === loadSeq && !peek?.complete ? mode : "keep");
+}
+
+/**
+ * Refresh without any fuss: the provider fetches only if its cache is getting old, and the view
+ * is redrawn only if something actually changed.
+ */
+async function quietRefresh(): Promise<void> {
+  if (syncing > 0) return;
+  const seq = loadSeq;
+  const shownNow = (): string => JSON.stringify([events, calendars]);
+  const before = shownNow();
+  try {
+    const r = range();
+    const evs = await provider.listEvents(r.from, r.to);
+    if (seq !== loadSeq) return;
+    events = evs;
+  } catch {
+    /* the header shows why */
+  }
+  syncCalendars();
+  promptSignIn();
+  if (shownNow() !== before) render("keep");
+  else renderStatus();
 }
 
 function modeForNav(): ScrollMode {
@@ -253,9 +351,22 @@ function step(dir: -1 | 1): void {
   kcur = null;
   if (view === "week") anchor = addDays(anchor, 7 * dir);
   else if (view === "day") anchor = addDays(anchor, dir);
-  else if (view === "month") anchor = new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1);
-  else return;
+  else if (view === "month") {
+    // keep the same day selected; coming back to the current month selects today
+    const next = addMonths(anchor, dir);
+    anchor = next.getFullYear() === today().getFullYear() && next.getMonth() === today().getMonth() ? today() : next;
+  } else return;
   void load(modeForNav());
+}
+
+/** Month view: move the selected day, turning the page when it leaves the month. */
+function moveDay(n: number): void {
+  kcur = null;
+  const next = addDays(anchor, n);
+  const samePage = next.getMonth() === anchor.getMonth();
+  anchor = next;
+  if (samePage) render("keep");
+  else void load("top");
 }
 
 function goToday(): void {
@@ -268,8 +379,6 @@ function goToday(): void {
 function setView(v: View, date?: Date): void {
   kcur = null;
   if (date) anchor = startOfDay(date);
-  // leaving month for week/day: if we're in the current month, land on today
-  else if (v !== "month" && view === "month" && sameDay(new Date(anchor.getFullYear(), anchor.getMonth(), 1), new Date(today().getFullYear(), today().getMonth(), 1))) anchor = today();
   view = v;
   if (v === "list") {
     cursor = 0;
@@ -286,7 +395,7 @@ function toggleCalendar(id: string): void {
   render("keep");
 }
 
-/** A day was clicked in the mini calendar: show it in the current view (list -> week). */
+/** A day was picked (mini calendar, go to date): show it in the current view (list -> week). */
 function pickDate(d: Date): void {
   kcur = null;
   anchor = startOfDay(d);
@@ -357,7 +466,8 @@ const form = initForm({
   calendars: () => calendars.filter((c) => c.writable),
   defaultDate: () => {
     if (view === "list") return today();
-    return showsToday() ? today() : view === "week" ? mondayOf(anchor) : anchor;
+    if (view !== "week") return anchor;
+    return showsToday() ? today() : weekStart();
   },
   onCreated: () => void load("keep"),
 });
@@ -365,9 +475,13 @@ const form = initForm({
 const settingsPanel = createSettings({
   get: () => settings,
   set: (patch) => {
+    const weekMoved = patch.weekStart !== undefined && patch.weekStart !== settings.weekStart;
     settings = { ...settings, ...patch };
     saveSettings(settings);
-    render("keep");
+    setHour24(settings.hour24);
+    applyTheme(settings.theme);
+    if (weekMoved) void load("keep");
+    else render("keep");
   },
   sidebar: () => sidebarShown,
   toggleSidebar: () => {
@@ -377,21 +491,24 @@ const settingsPanel = createSettings({
   },
 });
 
+const goto = createGoto({ viewing: () => anchor, go: pickDate });
+
 // ---------- Tab cursor, edit / duplicate / delete ----------
 const confirm = createConfirm();
 
 function visibleDays(): Date[] {
   if (view === "week") return weekDays();
   if (view === "day") return [anchor];
-  if (view === "month") return monthCells(anchor);
+  if (view === "month") return monthCells(anchor, settings.weekStart);
   return [];
 }
 const stops = (): NavItem[] => navItems(events.filter((e) => !hidden.has(e.calendarId)), visibleDays());
+const cursorStop = (): NavItem | null => (kcur ? (stops().find((s) => s.key === kcur) ?? null) : null);
 
 /** The event the keyboard is on: the Tab cursor, or the highlighted row in the list view. */
 function cursorEvent(): CalEvent | null {
   if (view === "list") return rows[cursor]?.ev ?? null;
-  return kcur ? (stops().find((s) => s.key === kcur)?.ev ?? null) : null;
+  return cursorStop()?.ev ?? null;
 }
 
 /** Tab / Shift+Tab: next / previous event in reading order, wrapping around. */
@@ -404,40 +521,60 @@ function moveCursor(dir: 1 | -1): void {
   document.querySelector(".kcur")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-const isReadOnly = (ev: CalEvent): boolean => calendars.find((c) => c.id === ev.calendarId)?.writable === false;
-const readOnlyNote = (): void => {
-  $("calerr").textContent = "⚠ That calendar is read-only";
-};
+const calendarOf = (ev: CalEvent): Calendar | undefined => calendars.find((c) => c.id === ev.calendarId);
+/** Not known to be writable (including while the calendar list is still unknown). */
+const isReadOnly = (ev: CalEvent): boolean => !calendarOf(ev)?.writable;
+const readOnlyNote = (ev: CalEvent): void => notify(calendarOf(ev) ? "That calendar is read-only" : "Your calendars are still loading - try again in a moment");
 
-/** Load what the form needs, then open it prefilled. */
-async function startEdit(ev: CalEvent): Promise<void> {
-  if (isReadOnly(ev)) return readOnlyNote();
+/** Fetch what the form needs about an event, then open it. */
+async function openWith(ev: CalEvent, show: (ev: CalEvent, src: EditSource) => void): Promise<void> {
+  if (busy) return;
+  busy = "Opening…";
+  renderStatus();
   try {
-    form.openEdit(ev, await provider.loadForEdit(ev));
+    const src = await provider.loadForEdit(ev);
+    if (!modalOpen()) show(ev, src); // unless something else was opened meanwhile
   } catch (e) {
     showError(e);
+  } finally {
+    busy = "";
+    renderStatus();
   }
+}
+
+async function startEdit(ev: CalEvent): Promise<void> {
+  if (isReadOnly(ev)) return readOnlyNote(ev);
+  await openWith(ev, form.openEdit);
 }
 
 /** y: the add form with a copy of the event's details, ready to change. */
 async function startDuplicate(ev: CalEvent): Promise<void> {
-  try {
-    form.openDuplicate(ev, await provider.loadForEdit(ev));
-  } catch (e) {
-    showError(e);
-  }
+  await openWith(ev, form.openDuplicate);
+}
+
+/** A left-click on an event: put the cursor on it and open it. */
+function openEvent(ev: CalEvent, day: Date): void {
+  kcur = navKey(ev, startOfDay(day));
+  render("keep");
+  void startEdit(ev);
 }
 
 /** d: ask first; for a repeating event also whether it is this one or the whole series. */
 async function startDelete(ev: CalEvent): Promise<void> {
-  if (isReadOnly(ev)) return readOnlyNote();
+  if (isReadOnly(ev)) return readOnlyNote(ev);
+  if (busy) return;
   const scope = await confirm.askDelete(ev.title, !!ev.recurring);
   if (!scope) return;
   const at = kcur ? stops().findIndex((s) => s.key === kcur) : -1;
+  busy = "Deleting…";
+  renderStatus();
   try {
     await provider.deleteEvent(ev, scope);
   } catch (e) {
     return showError(e);
+  } finally {
+    busy = "";
+    renderStatus();
   }
   await load("keep");
   if (at >= 0) {
@@ -457,6 +594,9 @@ function eventMenu(ev: CalEvent, x: number, y: number): void {
   ]);
 }
 
+/** A dialog or menu has the keyboard. */
+const modalOpen = (): boolean => form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || goto.isOpen() || confirm.isOpen() || menuOpen();
+
 const help = createHelp(() => (form.isOpen() ? "form" : picker.isOpen() ? "calendars" : view));
 
 // Ctrl+/ (or Ctrl+?) toggles the help; Esc closes it first. Capture phase so it works inside inputs too.
@@ -464,7 +604,7 @@ document.addEventListener(
   "keydown",
   (e) => {
     if (e.ctrlKey && (e.key === "i" || e.key === "I")) {
-      if (form.isOpen() || picker.isOpen() || signin.isOpen()) return;
+      if (form.isOpen() || picker.isOpen() || signin.isOpen() || goto.isOpen()) return;
       settingsPanel.toggle();
     } else if (e.ctrlKey && (e.key === "/" || e.key === "?")) help.toggle();
     else if (help.isOpen() && e.key === "Escape") help.close();
@@ -476,24 +616,30 @@ document.addEventListener(
 );
 
 document.addEventListener("keydown", (e) => {
-  if (form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || menuOpen() || confirm.isOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (modalOpen() || e.ctrlKey || e.metaKey || e.altKey) return;
   const t = e.target as HTMLElement | null;
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
   const scrollable = view === "week" || view === "day";
   // WebKitGTK reports Shift+Tab as key "Unidentified" (code "Tab"): go by the physical key
   const k = e.code === "Tab" || e.key === "ISO_Left_Tab" ? "Tab" : e.key;
   switch (k) {
-    case "h": case "ArrowLeft": step(-1); break;
-    case "l": case "ArrowRight": step(1); break;
+    case "h": step(-1); break;
+    case "l": step(1); break;
+    case "ArrowLeft": if (view === "month") moveDay(-1); else step(-1); break;
+    case "ArrowRight": if (view === "month") moveDay(1); else step(1); break;
+    case "H": if (view !== "month") return; moveDay(-1); break;
+    case "L": if (view !== "month") return; moveDay(1); break;
     case "t": goToday(); break;
     case "0": if (scrollable) zoom(0); else goToday(); break;
     case "j": case "ArrowDown":
       if (view === "list") (cursor = Math.min(rows.length - 1, cursor + 1), render("keep"));
       else if (scrollable) scroller.scrollBy({ top: 60 });
+      else moveDay(7);
       break;
     case "k": case "ArrowUp":
       if (view === "list") (cursor = Math.max(0, cursor - 1), render("keep"));
       else if (scrollable) scroller.scrollBy({ top: -60 });
+      else moveDay(-7);
       break;
     case "-": case "_": zoom(-1); break;
     case "=": case "+": zoom(1); break;
@@ -510,23 +656,36 @@ document.addEventListener("keydown", (e) => {
       break;
     }
     case "u": if (view === "list") undoDismiss(); break;
-    case "Enter": if (view === "list") openRowInGoogle(); break;
+    case "Enter": {
+      if (t?.tagName === "BUTTON") return; // let it press the button
+      if (view === "list") openRowInGoogle();
+      else {
+        const ev = cursorEvent();
+        if (ev) void startEdit(ev);
+        else if (view === "month") setView("day", anchor);
+      }
+      break;
+    }
     case "Tab": if (view === "list") return; moveCursor(e.shiftKey || e.key === "ISO_Left_Tab" ? -1 : 1); break;
     case "Escape": if (!kcur) return; kcur = null; render("keep"); break;
     case "e": { const ev = cursorEvent(); if (ev) void startEdit(ev); break; }
     case "y": { const ev = cursorEvent(); if (ev) void startDuplicate(ev); break; }
     case "Delete": { const ev = cursorEvent(); if (ev) void startDelete(ev); break; }
-    case "d":
+    case "d": {
       if (view === "list") dismissSelectionOrCursor();
-      else setView(view === "day" ? "week" : "day");
+      else if (view === "day") setView("week");
+      // the day of the selected event; in the month view otherwise the selected day
+      else setView("day", cursorStop()?.day ?? anchor);
       break;
+    }
+    case "g": goto.open(); break;
     case "m": setView(view === "month" ? "week" : "month"); break;
     case "w": setView("week"); break;
     case "s": setView(view === "list" ? "week" : "list"); break;
     case "v": picker.open(); break;
     case "b": sidebarShown = !sidebarShown; saveSidebarShown(sidebarShown); render("keep"); break;
     case "a": form.open(); break;
-    case "r": void refreshAll(); break;
+    case "r": void refreshAll(); break; // fetches even if the cache looks fresh
     default: return;
   }
   e.preventDefault();
@@ -538,25 +697,50 @@ async function refreshTasks(): Promise<void> {
   render("keep");
 }
 
+/** Fetch everything again, now. */
 async function refreshAll(): Promise<void> {
+  signInPrompted = false;
   void refreshTasks();
+  syncing++;
+  renderStatus();
   try {
     calendars = await provider.listCalendars();
   } catch (e) {
-    showError(e);
+    if (!provider.syncStatus || msgOf(e).startsWith("SIGN_IN: ")) showError(e);
+  } finally {
+    syncing--;
   }
-  await load("keep");
+  await load("keep", true);
 }
 
-provider.onUpdate?.(() => void load("keep")); // fresher data arrived in the background
+/** Midnight passed while the app was open: follow along to the new day / week / month. */
+function followToday(): boolean {
+  const now = today();
+  if (sameDay(now, lastToday)) return false;
+  const next = rollover(view, anchor, lastToday, now, settings.weekStart);
+  lastToday = now;
+  const moved = !sameDay(next, anchor);
+  if (moved) kcur = null;
+  anchor = next;
+  void load(moved ? modeForNav() : "keep");
+  return true;
+}
 
-// keep the "now" line moving, refresh tasks now and then
+provider.onUpdate?.(() => void quietRefresh()); // a background refresh finished
+
+// every minute: keep the "now" line moving and pick up changes made elsewhere
 setInterval(() => {
+  if (followToday()) return;
   if (!form.isOpen()) render("keep");
+  void quietRefresh();
 }, 60_000);
 setInterval(() => void refreshTasks(), 5 * 60_000);
 window.addEventListener("resize", () => render("keep"));
-window.addEventListener("focus", () => void refreshTasks());
+window.addEventListener("focus", () => {
+  void refreshTasks();
+  if (!followToday()) void quietRefresh();
+});
+window.addEventListener("online", () => void refreshAll());
 
 // Re-centre on "now" a few times right after launch: the window may not have its real size
 // yet on the first render. Stops as soon as you scroll or press a key yourself.
@@ -565,16 +749,14 @@ for (const ev of ["wheel", "keydown", "mousedown"]) document.addEventListener(ev
 
 void (async () => {
   void refreshTasks();
+  calendars = provider.cachedCalendars();
   if (provider.auth && !(await provider.auth.signedIn())) {
+    signInPrompted = true;
     signin.open();
     render("now");
     return;
   }
-  try {
-    calendars = await provider.listCalendars();
-  } catch (e) {
-    showError(e);
-  }
-  await load("now");
+  // draws the cached events first; the network is only waited for when there are none
+  void load("now");
   for (const ms of [60, 250, 700]) setTimeout(() => !touched && view === "week" && showsToday() && render("now"), ms);
 })();

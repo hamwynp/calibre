@@ -15,10 +15,11 @@
         <h1 id="title"></h1>
         <span id="subtitle" class="subtitle"></span>
         <span id="sync" class="sync"></span>
-        <span id="calerr" class="calerr"></span>
+        <button type="button" id="calerr" class="calerr" title="Dismiss" hidden></button>
         <span class="spacer"></span>
         <span id="weekhint" class="pill" hidden></span>
       </header>
+      <div class="loading" id="loading" hidden><i></i>Loading your events…</div>
       <div class="dayhead" id="dayhead"></div>
       <div class="scroll" id="scroll"><div class="inner" id="inner"></div></div>
       <div class="monthview" id="monthview" hidden></div>
@@ -31,6 +32,7 @@
         <h2>Connect Google Calendar</h2>
         <p id="signin-msg"></p>
         <button id="signin-btn" type="button">Sign in with Google</button>
+        <button id="signin-cancel" class="secondary" type="button" hidden>Cancel</button>
         <p class="status" id="signin-status"></p>
       </div>
     </div>
@@ -46,8 +48,16 @@
       <div class="card settings">
         <h2>Settings</h2>
         <div id="settings-list"></div>
-        <p class="status">j/k move · Space toggles · Esc closes</p>
+        <p class="status">j/k move · Space or h/l change · Esc closes</p>
       </div>
+    </div>
+
+    <div class="overlay" id="goto" hidden>
+      <form class="card goto" id="goto-form" autocomplete="off">
+        <h2>Go to date</h2>
+        <label class="row"><span>Date</span><input id="goto-input" placeholder="2026-12-08 · 12-08 · 15 · +30 · tomorrow" /></label>
+        <p class="status" id="goto-status"></p>
+      </form>
     </div>
 
     <div class="overlay" id="confirm" hidden tabindex="-1">

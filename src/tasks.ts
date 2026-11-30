@@ -5,7 +5,8 @@ import { addDays, fmtKey, startOfDay } from "./dates";
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export function taskColor(p: Priority): string {
-  return p === "H" ? "#ed8796" : p === "M" ? "#eed49f" : p === "L" ? "#a6da95" : "#7a8aa0";
+  // CSS variables, so the colors follow the theme
+  return p === "H" ? "var(--prio-h)" : p === "M" ? "var(--prio-m)" : p === "L" ? "var(--prio-l)" : "var(--prio-none)";
 }
 export const ballRank = (p: Priority): number => (p === "H" ? 3 : p === "M" ? 2 : p === "L" ? 1 : 0);
 

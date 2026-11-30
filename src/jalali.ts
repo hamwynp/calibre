@@ -28,9 +28,16 @@ export const PERSIAN_MONTHS = ["", "Farvardin", "Ordibehesht", "Khordad", "Tir",
 
 export const jalaliOf = (d: Date): [number, number, number] => toJalali(d.getFullYear(), d.getMonth() + 1, d.getDate());
 
-/** "Aban–Azar" style label for the Jalali month(s) a Gregorian month covers. */
-export function jalaliMonthLabel(first: Date, last: Date): string {
-  const a = jalaliOf(first)[1];
-  const b = jalaliOf(last)[1];
-  return PERSIAN_MONTHS[a] + (a !== b ? "–" + PERSIAN_MONTHS[b] : "");
+/**
+ * "Aban–Azar" style label for the Jalali month(s) between two dates. With `withYear`:
+ * "Aban–Azar 1405", or "Esfand 1404–Farvardin 1405" across Nowruz.
+ */
+export function jalaliMonthLabel(first: Date, last: Date, withYear = false): string {
+  const [ay, am] = jalaliOf(first);
+  const [by, bm] = jalaliOf(last);
+  const a = PERSIAN_MONTHS[am]!;
+  const b = PERSIAN_MONTHS[bm]!;
+  if (!withYear) return am === bm ? a : `${a}–${b}`;
+  if (ay !== by) return `${a} ${ay}–${b} ${by}`;
+  return `${am === bm ? a : `${a}–${b}`} ${by}`;
 }

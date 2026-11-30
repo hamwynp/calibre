@@ -1,5 +1,5 @@
 import type { CalEvent } from "./types";
-import { fmtKey } from "./dates";
+import { fmtKey, type WeekStart } from "./dates";
 
 const KEY = "calibre.dismissed";
 
@@ -67,17 +67,35 @@ export function saveSidebarShown(v: boolean): void {
 // ---------- settings (Ctrl+I) ----------
 const SETTINGS_KEY = "calibre.settings";
 
+export type Theme = "dark" | "light" | "system";
+
 export interface Settings {
   /** Show Shamsi (Jalali) dates next to the Gregorian ones. */
   shamsi: boolean;
+  /** First day of the week in the week view, month view and mini calendar. */
+  weekStart: WeekStart;
+  /** 24-hour clock instead of am/pm. */
+  hour24: boolean;
+  theme: Theme;
 }
 
-export const DEFAULT_SETTINGS: Settings = { shamsi: true };
+export const DEFAULT_SETTINGS: Settings = { shamsi: true, weekStart: 1, hour24: false, theme: "dark" };
+
+/** Stored settings -> valid settings: anything missing or unknown gets its default. */
+export function parseSettings(raw: unknown): Settings {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Partial<Record<keyof Settings, unknown>>;
+  const d = DEFAULT_SETTINGS;
+  return {
+    shamsi: typeof r.shamsi === "boolean" ? r.shamsi : d.shamsi,
+    weekStart: r.weekStart === 6 || r.weekStart === 0 || r.weekStart === 1 ? r.weekStart : d.weekStart,
+    hour24: typeof r.hour24 === "boolean" ? r.hour24 : d.hour24,
+    theme: r.theme === "dark" || r.theme === "light" || r.theme === "system" ? r.theme : d.theme,
+  };
+}
 
 export function loadSettings(): Settings {
   try {
-    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<Settings>;
-    return { shamsi: typeof raw.shamsi === "boolean" ? raw.shamsi : DEFAULT_SETTINGS.shamsi };
+    return parseSettings(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}"));
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

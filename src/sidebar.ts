@@ -1,5 +1,5 @@
 import type { Calendar } from "./types";
-import { addDays, monthName, sameDay, startOfDay } from "./dates";
+import { addDays, monthName, sameDay, startOfDay, weekDayNames, weekStartOf, type WeekStart } from "./dates";
 import { jalaliMonthLabel, jalaliOf } from "./jalali";
 import { $, el } from "./ui";
 
@@ -12,6 +12,7 @@ export interface SideCtx {
   mini: Date;
   now: Date;
   shamsi: boolean;
+  weekStart: WeekStart;
   calendars: Calendar[];
   hidden: Set<string>;
   collapsed: Set<string>;
@@ -67,9 +68,8 @@ export function renderSidebar(ctx: SideCtx): void {
   head.append(title, prev, next);
 
   const grid = el("div", "mini");
-  for (const d of ["S", "M", "T", "W", "T", "F", "S"]) grid.append(el("div", "dow", d));
-  const first = new Date(ctx.mini.getFullYear(), ctx.mini.getMonth(), 1);
-  const start = addDays(first, -first.getDay());
+  for (const d of weekDayNames(ctx.weekStart)) grid.append(el("div", "dow", d[0]));
+  const start = weekStartOf(new Date(ctx.mini.getFullYear(), ctx.mini.getMonth(), 1), ctx.weekStart);
   const aDay = startOfDay(ctx.anchor);
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i);

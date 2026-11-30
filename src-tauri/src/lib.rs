@@ -11,6 +11,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             google::google_signed_in,
             google::google_sign_in,
+            google::google_sign_in_cancel,
             google::google_sign_out,
             google::google_calendars,
             google::google_events,

@@ -51,12 +51,22 @@ export interface ParsedRule {
   exotic: boolean;
 }
 
+/** One event's times, as the edit form needs them. */
+export interface EventTimes {
+  start: Date;
+  end: Date;
+  allDay: boolean;
+  /** The time zones the event was written in (IANA names); edits keep them. */
+  startZone?: string;
+  endZone?: string;
+}
+
 /** What the edit form needs to know about an event. */
 export interface EditSource {
   /** This exact event / occurrence. */
-  one: { start: Date; end: Date; allDay: boolean };
+  one: EventTimes;
   /** Present when the event repeats: the whole series (its first start and rule). */
-  series?: { id: string; start: Date; end: Date; allDay: boolean; rule: ParsedRule };
+  series?: EventTimes & { id: string; rule: ParsedRule };
 }
 
 export type EditScope = "one" | "all";
@@ -68,6 +78,8 @@ export interface EditPatch {
   start: Date;
   end: Date;
   allDay: boolean;
+  /** False when date, start and length were left as they were: the times are then not sent. */
+  timesChanged: boolean;
   /** "keep" leaves the repeat rule alone; otherwise it is replaced (null = stop repeating). */
   recurrence: "keep" | { rec: Recurrence | null };
 }
@@ -82,11 +94,27 @@ export interface Task {
   priority: Priority;
 }
 
+/** How up to date the data on screen is. */
+export interface SyncStatus {
+  /** When the events were last fetched (ms since the epoch), or null if never. */
+  syncedAt: number | null;
+  /** Why the latest sync failed, or null. */
+  error: string | null;
+  /** Names of calendars that could not be loaded (their older events are still shown). */
+  failed: string[];
+}
+
 /** Anything that can supply calendars/events. */
 export interface CalendarProvider {
   readonly name: string;
   listCalendars(): Promise<Calendar[]>;
-  listEvents(from: Date, to: Date): Promise<CalEvent[]>;
+  /** The calendars already on hand, without waiting for the network. */
+  cachedCalendars(): Calendar[];
+  /** `force` fetches from the source even if what's cached looks fresh. */
+  listEvents(from: Date, to: Date, force?: boolean): Promise<CalEvent[]>;
+  /** The cached events in a range, at once; `complete` is false if part of it was never fetched. */
+  peekEvents?(from: Date, to: Date): { events: CalEvent[]; complete: boolean };
+  syncStatus?(): SyncStatus;
   createEvent(ev: NewEvent): Promise<CalEvent>;
   /** Fetch what the edit form needs (for repeating events: the series too). */
   loadForEdit(ev: CalEvent): Promise<EditSource>;
@@ -100,6 +128,8 @@ export interface CalendarProvider {
   auth?: {
     signedIn(): Promise<boolean>;
     signIn(): Promise<void>;
+    /** Stop waiting for a sign-in that is in progress. */
+    cancelSignIn(): Promise<void>;
     signOut(): Promise<void>;
   };
 }

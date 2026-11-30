@@ -42,7 +42,16 @@ export function showMenu(x: number, y: number, items: MenuItem[]): void {
 
   const stop = new AbortController();
   const opts = { capture: true, signal: stop.signal };
-  document.addEventListener("mousedown", (e) => !menu.contains(e.target as Node) && closeMenu(), opts);
+  document.addEventListener(
+    "mousedown",
+    (e) => {
+      if (menu.contains(e.target as Node)) return;
+      closeMenu();
+      // a click that only dismisses the menu must not start dragging out a new event underneath
+      if (e.button === 0) (e.preventDefault(), e.stopPropagation());
+    },
+    opts,
+  );
   document.addEventListener("contextmenu", (e) => !menu.contains(e.target as Node) && closeMenu(), opts);
   window.addEventListener("blur", closeMenu, { signal: stop.signal });
   window.addEventListener("resize", closeMenu, { signal: stop.signal });

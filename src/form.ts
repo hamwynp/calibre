@@ -1,5 +1,5 @@
 import type { CalEvent, Calendar, CalendarProvider, EditPatch, EditSource, NewEvent, Recurrence } from "./types";
-import { addDays, fmtKey, pad2, parseDate, parseDuration, parseTime, startOfDay } from "./dates";
+import { addDays, fmtKey, formLength, pad2, parseDate, parseTime, startOfDay } from "./dates";
 import { REPEAT_OPTIONS } from "./recurrence";
 
 const DRAFT_KEY = "calibre.draft";
@@ -43,6 +43,14 @@ function fmtLen(start: Date, end: Date, allDay: boolean): string {
 function repeatIndex(rec: Recurrence | null): number {
   if (!rec) return 0;
   return Math.max(0, REPEAT_OPTIONS.findIndex((o) => o.rec && o.rec.freq === rec.freq && o.rec.interval === rec.interval));
+}
+
+/** A clicked or dragged slot in the calendar: what the add form starts with. */
+export interface Slot {
+  date: Date;
+  /** "HH:MM", or "" for all day. */
+  start: string;
+  len: string;
 }
 
 /** The "Until" field text for a rule: "10x", a date, or blank. */
@@ -171,13 +179,15 @@ class Dropdown {
  * Ctrl+L); it always starts at "Does not repeat" and on the calendar last added to.
  * Duplicating (y on an event): the add form prefilled with a copy of the event's details; it never
  * touches the saved draft.
- * Editing (right-click an event): the same fields prefilled; repeating events also ask whether the
+ * From a slot (click or drag in the grid): the add form on that time; the draft is left alone.
+ * Editing (click or right-click an event): the same fields prefilled; repeating events also ask whether the
  * change is for this occurrence or the whole series.
  */
 export function initForm(deps: FormDeps): {
   open: () => void;
   openEdit: (ev: CalEvent, src: EditSource) => void;
   openDuplicate: (ev: CalEvent, src: EditSource) => void;
+  openSlot: (slot: Slot) => void;
   isOpen: () => boolean;
 } {
   const overlay = $<HTMLDivElement>("overlay");
@@ -199,14 +209,20 @@ export function initForm(deps: FormDeps): {
   let edit: { ev: CalEvent; src: EditSource; initialRep: number; initialUntil: string } | null = null;
   /** Editing a series whose rule calibre can't show: an extra "keep" entry is offered and preselected. */
   let customRule = false;
-  /** Adding a copy of an existing event: the draft is left alone. */
-  let dup = false;
+  /** Adding a prefilled event (a duplicate, or a slot): the draft is left alone. */
+  let transient = false;
+  /** Date / start / length as prefilled (editing, duplicating, slot); null for the draft form. */
+  let filled: { date: string; start: string; len: string } | null = null;
 
   const persist = () => {
-    if (!edit && !dup) saveDraft(draft);
+    if (!edit && !transient) saveDraft(draft);
   };
-  /** Calendars the form can pick from (the writable ones; when editing, choosing another one moves the event). */
-  const calList = (): Calendar[] => deps.calendars();
+  /**
+   * Calendars the form can pick from (the writable ones; when editing, choosing another one moves
+   * the event). Taken when the form opens, so a background refresh can't shift the choice.
+   */
+  let calsAtOpen: Calendar[] = [];
+  const calList = (): Calendar[] => calsAtOpen;
   const KEEP = REPEAT_OPTIONS.length; // index of the "keep current rule" entry
 
   const cal = new Dropdown($("f-cal"), "f-cal", () => calList().map((c) => ({ label: c.name, color: c.color })), () => {});
@@ -243,9 +259,18 @@ export function initForm(deps: FormDeps): {
     fDate.value = fmtKey(src.start);
     fStart.value = src.allDay ? "" : `${pad2(src.start.getHours())}:${pad2(src.start.getMinutes())}`;
     fLen.value = fmtLen(src.start, src.end, src.allDay);
+    remember();
   }
 
-  function showAll(): void {
+  /** Note what the time fields were prefilled with, to tell later whether they were changed. */
+  function remember(): void {
+    filled = { date: fDate.value, start: fStart.value, len: fLen.value };
+  }
+
+  /** `pick` chooses the calendar from the list taken now. */
+  function showAll(pick: (cals: Calendar[]) => number): void {
+    calsAtOpen = deps.calendars();
+    cal.idx = Math.max(0, pick(calsAtOpen));
     cal.render();
     rep.render();
     scope.render();
@@ -258,9 +283,12 @@ export function initForm(deps: FormDeps): {
     fTitle.focus();
   }
 
+  const lastUsed = (cals: Calendar[]): number => cals.findIndex((c) => c.id === loadLastCal());
+
   function open(): void {
     edit = null;
-    dup = false;
+    transient = false;
+    filled = null;
     customRule = false;
     heading.textContent = "New event";
     draft = loadDraft();
@@ -269,15 +297,26 @@ export function initForm(deps: FormDeps): {
     fStart.value = draft.start;
     fLen.value = draft.len;
     fUntil.value = draft.until;
-    const last = loadLastCal();
-    const ci = deps.calendars().findIndex((c) => c.id === last);
-    cal.idx = ci < 0 ? 0 : ci;
     rep.idx = 0; // a new event never repeats unless you say so
-    showAll();
+    showAll(lastUsed);
+  }
+
+  function openSlot(slot: Slot): void {
+    edit = null;
+    transient = true;
+    customRule = false;
+    heading.textContent = "New event";
+    fTitle.value = fUntil.value = "";
+    fDate.value = fmtKey(slot.date);
+    fStart.value = slot.start;
+    fLen.value = slot.len;
+    remember();
+    rep.idx = 0;
+    showAll(lastUsed);
   }
 
   function openEdit(ev: CalEvent, src: EditSource): void {
-    dup = false;
+    transient = false;
     const rule = src.series?.rule;
     customRule = !!rule?.exotic;
     edit = { ev, src, initialRep: customRule ? KEEP : repeatIndex(rule?.rec ?? null), initialUntil: rule && !rule.exotic ? untilText(rule.rec) : "" };
@@ -286,15 +325,14 @@ export function initForm(deps: FormDeps): {
     fUntil.value = edit.initialUntil;
     scope.idx = 0;
     rep.idx = edit.initialRep;
-    cal.idx = Math.max(0, calList().findIndex((c) => c.id === ev.calendarId));
     fillTimes();
-    showAll();
+    showAll((cals) => cals.findIndex((c) => c.id === ev.calendarId));
   }
 
   /** The add form, prefilled with everything about `ev` (this occurrence's date, the series' repeat rule). */
   function openDuplicate(ev: CalEvent, src: EditSource): void {
     edit = null;
-    dup = true;
+    transient = true;
     customRule = false;
     heading.textContent = "Duplicate event";
     const { start, end, allDay } = src.one;
@@ -306,10 +344,11 @@ export function initForm(deps: FormDeps): {
     const exotic = !!rule?.exotic;
     rep.idx = rule && !exotic ? repeatIndex(rule.rec) : 0;
     fUntil.value = rule && !exotic ? untilText(rule.rec) : "";
-    const own = deps.calendars().findIndex((c) => c.id === ev.calendarId);
-    const last = deps.calendars().findIndex((c) => c.id === loadLastCal());
-    cal.idx = own >= 0 ? own : Math.max(0, last);
-    showAll();
+    remember();
+    showAll((cals) => {
+      const own = cals.findIndex((c) => c.id === ev.calendarId);
+      return own >= 0 ? own : lastUsed(cals);
+    });
     if (exotic) setStatus("This event's custom repeat rule was not copied; set Repeat if you want one.");
   }
 
@@ -320,11 +359,11 @@ export function initForm(deps: FormDeps): {
     overlay.hidden = true;
     busy = false;
     edit = null;
-    dup = false;
+    transient = false;
   }
 
   function clearForm(): void {
-    if (edit || dup) return;
+    if (edit || transient) return;
     draft = { ...EMPTY };
     fTitle.value = fDate.value = fStart.value = fLen.value = fUntil.value = "";
     rep.idx = 0;
@@ -350,8 +389,8 @@ export function initForm(deps: FormDeps): {
     const time = parseTime(fStart.value);
     if (time === null) return fail("Time: 14:30 or 2:30pm (blank = all day)", fStart);
     const allDay = time === "";
-    const dur = parseDuration(fLen.value, allDay ? 1 : 60);
-    if (dur < 0) return fail("Length: 90, 45m, 1h30" + (allDay ? " (days when all day)" : ""), fLen);
+    const dur = formLength(fLen.value, allDay, filled);
+    if (dur < 0) return fail(allDay ? "All day: length is a number of days, like 2" : "Length: 90, 45m, 1h30", fLen);
     const calendar = calList()[cal.idx];
     if (!calendar) return fail("No calendar to add to", cal.box);
 
@@ -390,7 +429,8 @@ export function initForm(deps: FormDeps): {
         const e = edit;
         // only send a repeat rule when it was actually changed: re-sending would drop the series' skipped dates
         const changed = rep.idx !== e.initialRep || (rep.idx > 0 && rep.idx < KEEP && fUntil.value.trim() !== e.initialUntil);
-        const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep" };
+        const timesChanged = !filled || fDate.value !== filled.date || fStart.value !== filled.start || fLen.value !== filled.len;
+        const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, timesChanged, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep" };
         setStatus("Saving...");
         await deps.provider.updateEvent(e.ev, e.src, patch, e.src.series && scope.idx === 1 ? "all" : "one");
       } else {
@@ -398,7 +438,7 @@ export function initForm(deps: FormDeps): {
         setStatus(`Adding to ${calendar.name}...`);
         await deps.provider.createEvent(ev);
         saveLastCal(calendar.id);
-        if (!dup) {
+        if (!transient) {
           draft = { ...EMPTY };
           persist();
         }
@@ -448,5 +488,5 @@ export function initForm(deps: FormDeps): {
     e.preventDefault();
   });
 
-  return { open, openEdit, openDuplicate, isOpen: () => !overlay.hidden };
+  return { open, openEdit, openDuplicate, openSlot, isOpen: () => !overlay.hidden };
 }

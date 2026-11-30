@@ -1,5 +1,5 @@
 import type { CalEvent, Task } from "./types";
-import { addDays, fmtTime, sameDay, startOfDay } from "./dates";
+import { addDays, fmtTime, sameDay, startOfDay, weekDayNames, weekStartOf, type WeekStart } from "./dates";
 import { dayBalls, dayKey, tasksByDay } from "./tasks";
 import { jalaliOf } from "./jalali";
 import { navKey } from "./nav";
@@ -13,28 +13,29 @@ export interface MonthCtx {
   colorOf: (ev: CalEvent) => string;
   now: Date;
   shamsi: boolean;
+  weekStart: WeekStart;
   /** Key (see nav.ts) of the event the keyboard cursor is on. */
   cursor?: string | null;
   /** Right-click on an event chip. */
   onEventMenu?: (ev: CalEvent, x: number, y: number) => void;
+  /** Left-click on an event chip, as drawn on `day`. */
+  onEventOpen: (ev: CalEvent, day: Date) => void;
   /** Clicking a day cell. */
   onPick: (d: Date) => void;
 }
 
-/** First visible cell (Sunday on/before the 1st) and the 42 cells of a month grid. */
-export function monthCells(anchor: Date): Date[] {
-  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
-  const start = addDays(first, -first.getDay());
+/** The 42 cells of a month grid, from the week start on or before the 1st. */
+export function monthCells(anchor: Date, weekStart: WeekStart): Date[] {
+  const start = weekStartOf(new Date(anchor.getFullYear(), anchor.getMonth(), 1), weekStart);
   return Array.from({ length: 42 }, (_, i) => addDays(start, i));
 }
-
-const DOW = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 /**
  * Monthly overview, like the dashboard's: date number + small Shamsi day, task priority
  * balls (main = highest priority, lower ones peek out, hollow ring = overdue), a today pill.
  * Events show as chips (all-day solid, timed tinted with their start time) that fill the cell;
- * what does not fit becomes "+N more". Right-click a chip to edit it.
+ * what does not fit becomes "+N more". Click a chip to open it. The day at `anchor` is the
+ * selected one (arrow keys move it) unless the Tab cursor is on an event.
  */
 export function renderMonth(ctx: MonthCtx): void {
   const root = $<HTMLDivElement>("monthview");
@@ -42,12 +43,13 @@ export function renderMonth(ctx: MonthCtx): void {
   const month = ctx.anchor.getMonth();
 
   const head = el("div", "mhead");
-  for (const d of DOW) head.append(el("span", "", d));
+  for (const d of weekDayNames(ctx.weekStart)) head.append(el("span", "", d.slice(0, 2)));
 
   const grid = el("div", "mgrid");
-  for (const d of monthCells(ctx.anchor)) {
+  for (const d of monthCells(ctx.anchor, ctx.weekStart)) {
     const today = sameDay(d, ctx.now);
-    const cell = el("div", "mc" + (d.getMonth() === month ? "" : " out"));
+    const picked = !ctx.cursor && sameDay(d, ctx.anchor);
+    const cell = el("div", "mc" + (d.getMonth() === month ? "" : " out") + (picked ? " picked" : ""));
     cell.addEventListener("click", () => ctx.onPick(d));
 
     const stack = el("div", "mstack" + (today ? " today" : ""));
@@ -89,6 +91,10 @@ export function renderMonth(ctx: MonthCtx): void {
           chip.append(el("small", "", fmtTime(ev.start)));
         }
         chip.append((ev.recurring ? "↻ " : "") + ev.title);
+        chip.addEventListener("click", (e) => {
+          e.stopPropagation(); // not a click on the day
+          ctx.onEventOpen(ev, day);
+        });
         chip.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           e.stopPropagation();

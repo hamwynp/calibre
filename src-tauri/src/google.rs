@@ -10,6 +10,7 @@
 //! an existing sign-in. See docs/GOOGLE_SETUP.md.
 
 use futures::future::join_all;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -18,6 +19,8 @@ use rand::{distributions::Alphanumeric, Rng};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -26,6 +29,8 @@ const API: &str = "https://www.googleapis.com/calendar/v3/";
 pub struct GoogleState {
     client: reqwest::Client,
     access: tokio::sync::Mutex<Option<(String, Instant)>>,
+    /// Cancel flag of the sign-in that is waiting for the browser, if any.
+    sign_in: std::sync::Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl GoogleState {
@@ -36,6 +41,30 @@ impl GoogleState {
                 .build()
                 .expect("http client"),
             access: tokio::sync::Mutex::new(None),
+            sign_in: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Stop the sign-in that is waiting, if there is one.
+    fn cancel_sign_in(&self) {
+        if let Some(flag) = self.sign_in.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Start a sign-in (replacing any earlier one); returns its cancel flag.
+    fn new_sign_in(&self) -> Arc<AtomicBool> {
+        self.cancel_sign_in();
+        let flag = Arc::new(AtomicBool::new(false));
+        *self.sign_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(flag.clone());
+        flag
+    }
+
+    /// Drop the cached access token if it is still `token` (Google rejected it).
+    async fn forget(&self, token: &str) {
+        let mut guard = self.access.lock().await;
+        if guard.as_ref().is_some_and(|(t, _)| t == token) {
+            *guard = None;
         }
     }
 }
@@ -54,8 +83,10 @@ fn default_token_uri() -> String {
 }
 
 fn friendly(e: reqwest::Error) -> String {
-    if e.is_connect() || e.is_timeout() || e.is_request() {
-        "Can't reach Google - is the VPN on?".into()
+    if e.is_timeout() {
+        "Google took too long to answer - check your internet connection".into()
+    } else if e.is_connect() || e.is_request() {
+        "Can't reach Google - check your internet connection".into()
     } else {
         e.to_string()
     }
@@ -94,10 +125,10 @@ struct ClientConfig {
 
 /// Where the OAuth client comes from (see the module docs).
 fn client_config(app: &AppHandle) -> Result<ClientConfig, String> {
-    if let Ok(txt) = std::fs::read_to_string(client_path(app)?) {
-        if let Ok(c) = serde_json::from_str::<ClientConfig>(&txt) {
-            return Ok(c);
-        }
+    if let Ok(txt) = std::fs::read_to_string(client_path(app)?)
+        && let Ok(c) = serde_json::from_str::<ClientConfig>(&txt)
+    {
+        return Ok(c);
     }
     if let (Some(id), Some(secret)) = (option_env!("CALIBRE_GOOGLE_CLIENT_ID"), option_env!("CALIBRE_GOOGLE_CLIENT_SECRET")) {
         return Ok(ClientConfig { client_id: id.into(), client_secret: secret.into() });
@@ -110,12 +141,11 @@ fn client_config(app: &AppHandle) -> Result<ClientConfig, String> {
 
 /// Remember the client so signing out and back in keeps working.
 fn remember_client(app: &AppHandle, c: &ClientConfig) {
-    if let Ok(p) = client_path(app) {
-        if !p.exists() {
-            if let Ok(txt) = serde_json::to_string(c) {
-                let _ = write_private(&p, &txt);
-            }
-        }
+    if let Ok(p) = client_path(app)
+        && !p.exists()
+        && let Ok(txt) = serde_json::to_string(c)
+    {
+        let _ = write_private(&p, &txt);
     }
 }
 
@@ -126,10 +156,10 @@ fn read_token(app: &AppHandle) -> Result<StoredToken, String> {
 
 async fn access_token(app: &AppHandle, st: &GoogleState) -> Result<String, String> {
     let mut guard = st.access.lock().await;
-    if let Some((t, exp)) = guard.as_ref() {
-        if Instant::now() < *exp {
-            return Ok(t.clone());
-        }
+    if let Some((t, exp)) = guard.as_ref()
+        && Instant::now() < *exp
+    {
+        return Ok(t.clone());
     }
     let tok = read_token(app)?;
     let resp = st
@@ -159,10 +189,112 @@ async fn access_token(app: &AppHandle, st: &GoogleState) -> Result<String, Strin
     Ok(access)
 }
 
-async fn api_error(resp: reqwest::Response) -> String {
-    let status = resp.status();
-    let body: Value = resp.json().await.unwrap_or(Value::Null);
-    format!("Google API {}: {}", status.as_u16(), body["error"]["message"].as_str().unwrap_or("request failed"))
+/// A failed API call: the HTTP status (if Google answered) and a message for the user.
+#[derive(Debug)]
+struct ApiError {
+    status: Option<u16>,
+    message: String,
+}
+
+impl From<ApiError> for String {
+    fn from(e: ApiError) -> String {
+        e.message
+    }
+}
+
+impl From<String> for ApiError {
+    fn from(message: String) -> Self {
+        ApiError { status: None, message }
+    }
+}
+
+fn is_rate_limit(status: u16, reason: &str) -> bool {
+    status == 429 || (status == 403 && matches!(reason, "rateLimitExceeded" | "userRateLimitExceeded"))
+}
+
+/// How long to wait before trying a failed request again, or `None` to give up. Rate limits are
+/// always retried (Google did nothing); server errors only when repeating the request is harmless.
+fn retry_delay(method: &Method, status: u16, reason: &str, attempt: u32) -> Option<Duration> {
+    const RETRIES: u32 = 3;
+    let repeatable = [Method::GET, Method::PATCH, Method::DELETE].contains(method);
+    let transient = is_rate_limit(status, reason) || (repeatable && matches!(status, 500 | 502 | 503 | 504));
+    (transient && attempt < RETRIES).then(|| Duration::from_millis(500 << attempt))
+}
+
+fn error_message(status: u16, reason: &str, detail: &str) -> String {
+    match status {
+        _ if is_rate_limit(status, reason) => "Google is limiting requests - try again in a minute".into(),
+        403 => format!("Google didn't allow that: {detail}"),
+        404 | 410 => "Google can't find that - it may already have been deleted".into(),
+        500..=599 => format!("Google is having trouble right now (error {status}) - try again shortly"),
+        _ => format!("Google error {status}: {detail}"),
+    }
+}
+
+/// Send an API request with the current access token. A rejected token is dropped and replaced
+/// once; transient failures are retried (see `retry_delay`).
+async fn send(app: &AppHandle, st: &GoogleState, req: reqwest::RequestBuilder) -> Result<reqwest::Response, ApiError> {
+    let mut attempt = 0;
+    let mut replaced_token = false;
+    loop {
+        let token = access_token(app, st).await?;
+        let request = req
+            .try_clone()
+            .ok_or_else(|| "request can't be repeated".to_string())?
+            .bearer_auth(&token)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let method = request.method().clone();
+        let resp = st.client.execute(request).await.map_err(friendly)?;
+        let status = resp.status().as_u16();
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if status == 401 {
+            st.forget(&token).await;
+            if !replaced_token {
+                replaced_token = true;
+                continue;
+            }
+            return Err(ApiError { status: Some(status), message: format!("{SIGN_IN}Google rejected the sign-in - please sign in again") });
+        }
+        let reason = body["error"]["errors"][0]["reason"].as_str().unwrap_or("");
+        match retry_delay(&method, status, reason, attempt) {
+            Some(wait) => {
+                tokio::time::sleep(wait).await;
+                attempt += 1;
+            }
+            None => {
+                let detail = body["error"]["message"].as_str().unwrap_or("request failed");
+                return Err(ApiError { status: Some(status), message: error_message(status, reason, detail) });
+            }
+        }
+    }
+}
+
+async fn read_json(resp: reqwest::Response) -> Result<Value, String> {
+    resp.json().await.map_err(|e| e.to_string())
+}
+
+/// GET every page of a list, returning all of its `items`.
+async fn list_all(app: &AppHandle, st: &GoogleState, url: reqwest::Url, query: &[(&str, &str)]) -> Result<Vec<Value>, String> {
+    let mut items = vec![];
+    let mut page: Option<String> = None;
+    loop {
+        let mut req = st.client.get(url.clone()).query(query);
+        if let Some(p) = &page {
+            req = req.query(&[("pageToken", p)]);
+        }
+        let mut body = read_json(send(app, st, req).await?).await?;
+        if let Value::Array(more) = body["items"].take() {
+            items.extend(more);
+        }
+        match body["nextPageToken"].as_str() {
+            Some(p) => page = Some(p.to_string()),
+            None => return Ok(items),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -192,20 +324,9 @@ pub struct EventDto {
 
 #[tauri::command]
 pub async fn google_calendars(app: AppHandle, st: State<'_, GoogleState>) -> Result<Vec<CalendarDto>, String> {
-    let token = access_token(&app, &st).await?;
-    let resp = st
-        .client
-        .get(format!("{API}users/me/calendarList"))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(friendly)?;
-    if !resp.status().is_success() {
-        return Err(api_error(resp).await);
-    }
-    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
+    let url = reqwest::Url::parse(&format!("{API}users/me/calendarList")).map_err(|e| e.to_string())?;
     let mut out = vec![];
-    for c in body["items"].as_array().cloned().unwrap_or_default() {
+    for c in list_all(&app, &st, url, &[("maxResults", "250")]).await? {
         if c["hidden"] == true || c["selected"] == false {
             continue;
         }
@@ -242,48 +363,61 @@ fn map_event(e: &Value, calendar_id: &str) -> Option<EventDto> {
     })
 }
 
-async fn calendar_events(
-    st: &GoogleState,
-    token: &str,
-    calendar_id: &str,
-    time_min: &str,
-    time_max: &str,
-) -> Result<Vec<EventDto>, String> {
+fn events_url(calendar_id: &str) -> Result<reqwest::Url, String> {
     let mut url = reqwest::Url::parse(&format!("{API}calendars/")).map_err(|e| e.to_string())?;
     url.path_segments_mut()
         .map_err(|_| "bad url".to_string())?
         .pop_if_empty()
         .push(calendar_id)
         .push("events");
-    let mut out = vec![];
-    let mut page: Option<String> = None;
-    loop {
-        let mut q: Vec<(&str, String)> = vec![
-            ("timeMin", time_min.into()),
-            ("timeMax", time_max.into()),
-            ("singleEvents", "true".into()),
-            ("orderBy", "startTime".into()),
-            ("maxResults", "2500".into()),
-        ];
-        if let Some(p) = &page {
-            q.push(("pageToken", p.clone()));
-        }
-        let resp = st.client.get(url.clone()).query(&q).bearer_auth(token).send().await.map_err(friendly)?;
-        if !resp.status().is_success() {
-            return Err(api_error(resp).await);
-        }
-        let body: Value = resp.json().await.map_err(|e| e.to_string())?;
-        for e in body["items"].as_array().cloned().unwrap_or_default() {
-            if let Some(ev) = map_event(&e, calendar_id) {
-                out.push(ev);
-            }
-        }
-        match body["nextPageToken"].as_str() {
-            Some(p) => page = Some(p.to_string()),
-            None => break,
+    Ok(url)
+}
+
+async fn calendar_events(
+    app: &AppHandle,
+    st: &GoogleState,
+    calendar_id: &str,
+    time_min: &str,
+    time_max: &str,
+) -> Result<Vec<EventDto>, String> {
+    let query = [
+        ("timeMin", time_min),
+        ("timeMax", time_max),
+        ("singleEvents", "true"),
+        ("orderBy", "startTime"),
+        ("maxResults", "2500"),
+    ];
+    let items = list_all(app, st, events_url(calendar_id)?, &query).await?;
+    Ok(items.iter().filter_map(|e| map_event(e, calendar_id)).collect())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedDto {
+    calendar_id: String,
+    message: String,
+}
+
+#[derive(Serialize)]
+pub struct EventsDto {
+    events: Vec<EventDto>,
+    /// Calendars that could not be read; the UI keeps what it had for them.
+    failed: Vec<FailedDto>,
+}
+
+/// Combine the per-calendar results. It is an error only if every calendar failed.
+fn collect_events(calendar_ids: &[String], results: Vec<Result<Vec<EventDto>, String>>) -> Result<EventsDto, String> {
+    let mut out = EventsDto { events: vec![], failed: vec![] };
+    for (id, r) in calendar_ids.iter().zip(results) {
+        match r {
+            Ok(mut v) => out.events.append(&mut v),
+            Err(message) => out.failed.push(FailedDto { calendar_id: id.clone(), message }),
         }
     }
-    Ok(out)
+    match out.failed.first() {
+        Some(f) if out.failed.len() == calendar_ids.len() => Err(f.message.clone()),
+        _ => Ok(out),
+    }
 }
 
 #[tauri::command]
@@ -293,33 +427,18 @@ pub async fn google_events(
     time_min: String,
     time_max: String,
     calendar_ids: Vec<String>,
-) -> Result<Vec<EventDto>, String> {
-    let token = access_token(&app, &st).await?;
-    let results = join_all(calendar_ids.iter().map(|id| calendar_events(&st, &token, id, &time_min, &time_max))).await;
-    let mut events = vec![];
-    let mut first_err = None;
-    let mut any_ok = false;
-    for r in results {
-        match r {
-            Ok(mut v) => {
-                any_ok = true;
-                events.append(&mut v);
-            }
-            Err(e) => {
-                first_err.get_or_insert(e);
-            }
-        }
-    }
-    match (any_ok || calendar_ids.is_empty(), first_err) {
-        (true, _) => Ok(events),
-        (false, Some(e)) => Err(e),
-        (false, None) => Ok(events),
-    }
+) -> Result<EventsDto, String> {
+    // fail once, up front, when offline or signed out
+    access_token(&app, &st).await?;
+    let results = join_all(calendar_ids.iter().map(|id| calendar_events(&app, &st, id, &time_min, &time_max))).await;
+    collect_events(&calendar_ids, results)
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewEventArgs {
+    /// Chosen by the UI and reused when a create is retried, so it can't make two events.
+    id: String,
     calendar_id: String,
     title: String,
     all_day: bool,
@@ -331,62 +450,75 @@ pub struct NewEventArgs {
     recurrence: Option<String>,
 }
 
-#[tauri::command]
-pub async fn google_create(app: AppHandle, st: State<'_, GoogleState>, args: NewEventArgs) -> Result<EventDto, String> {
-    let token = access_token(&app, &st).await?;
+fn create_body(args: &NewEventArgs) -> Value {
     let mut body = if args.all_day {
-        json!({ "summary": args.title, "start": { "date": args.start }, "end": { "date": args.end } })
+        json!({ "id": args.id, "summary": args.title, "start": { "date": args.start }, "end": { "date": args.end } })
     } else {
         json!({
+            "id": args.id,
             "summary": args.title,
             "start": { "dateTime": args.start, "timeZone": args.time_zone },
             "end": { "dateTime": args.end, "timeZone": args.time_zone },
         })
     };
-    if let Some(r) = args.recurrence.filter(|r| !r.is_empty()) {
+    if let Some(r) = args.recurrence.as_deref().filter(|r| !r.is_empty()) {
         body["recurrence"] = json!([r]);
     }
-    let mut url = reqwest::Url::parse(&format!("{API}calendars/")).map_err(|e| e.to_string())?;
-    url.path_segments_mut()
-        .map_err(|_| "bad url".to_string())?
-        .pop_if_empty()
-        .push(&args.calendar_id)
-        .push("events");
-    let resp = st.client.post(url).bearer_auth(&token).json(&body).send().await.map_err(friendly)?;
-    if !resp.status().is_success() {
-        return Err(api_error(resp).await);
-    }
-    let created: Value = resp.json().await.map_err(|e| e.to_string())?;
+    body
+}
+
+#[tauri::command]
+pub async fn google_create(app: AppHandle, st: State<'_, GoogleState>, args: NewEventArgs) -> Result<EventDto, String> {
+    let url = events_url(&args.calendar_id)?;
+    let mut body = create_body(&args);
+    let created = match send(&app, &st, st.client.post(url.clone()).json(&body)).await {
+        Ok(resp) => read_json(resp).await?,
+        // an earlier attempt got through after all
+        Err(e) if e.status == Some(409) => {
+            let existing = fetch_event(&app, &st, &args.calendar_id, &args.id).await?;
+            if existing["status"] == "cancelled" {
+                // ...but it was deleted since: add a fresh one under a new id
+                body.as_object_mut().map(|b| b.remove("id"));
+                read_json(send(&app, &st, st.client.post(url).json(&body)).await?).await?
+            } else {
+                existing
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
     map_event(&created, &args.calendar_id).ok_or_else(|| "unexpected response from Google".to_string())
 }
 
 fn event_url(calendar_id: &str, event_id: &str) -> Result<reqwest::Url, String> {
-    let mut url = reqwest::Url::parse(&format!("{API}calendars/")).map_err(|e| e.to_string())?;
-    url.path_segments_mut()
-        .map_err(|_| "bad url".to_string())?
-        .pop_if_empty()
-        .push(calendar_id)
-        .push("events")
-        .push(event_id);
+    let mut url = events_url(calendar_id)?;
+    url.path_segments_mut().map_err(|_| "bad url".to_string())?.push(event_id);
     Ok(url)
 }
 
-async fn fetch_event(st: &GoogleState, token: &str, calendar_id: &str, event_id: &str) -> Result<Value, String> {
-    let resp = st.client.get(event_url(calendar_id, event_id)?).bearer_auth(token).send().await.map_err(friendly)?;
-    if !resp.status().is_success() {
-        return Err(api_error(resp).await);
-    }
-    resp.json().await.map_err(|e| e.to_string())
+async fn fetch_event(app: &AppHandle, st: &GoogleState, calendar_id: &str, event_id: &str) -> Result<Value, String> {
+    read_json(send(app, st, st.client.get(event_url(calendar_id, event_id)?)).await?).await
 }
 
-/// (start, end, all_day) of an event; start/end are RFC 3339 or `YYYY-MM-DD`.
-fn times_of(e: &Value) -> Option<(String, String, bool)> {
+/// When an event starts and ends, as the edit form needs it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimesDto {
+    /// RFC 3339 date-time, or `YYYY-MM-DD` for all-day events.
+    start: String,
+    end: String,
+    all_day: bool,
+    start_time_zone: Option<String>,
+    end_time_zone: Option<String>,
+}
+
+fn times_of(e: &Value) -> Option<TimesDto> {
     let (start, all_day) = match e["start"]["dateTime"].as_str() {
         Some(s) => (s.to_string(), false),
         None => (e["start"]["date"].as_str()?.to_string(), true),
     };
     let end = e["end"]["dateTime"].as_str().or(e["end"]["date"].as_str())?.to_string();
-    Some((start, end, all_day))
+    let zone = |side: &str| e[side]["timeZone"].as_str().map(str::to_string);
+    Some(TimesDto { start, end, all_day, start_time_zone: zone("start"), end_time_zone: zone("end") })
 }
 
 /// The first `RRULE:` line of an event, if it has one.
@@ -398,18 +530,16 @@ fn rule_of(e: &Value) -> Option<String> {
 #[serde(rename_all = "camelCase")]
 pub struct SeriesDto {
     id: String,
-    start: String,
-    end: String,
-    all_day: bool,
+    #[serde(flatten)]
+    times: TimesDto,
     recurrence: Option<String>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetailDto {
-    start: String,
-    end: String,
-    all_day: bool,
+    #[serde(flatten)]
+    times: TimesDto,
     /// Set when this event is an occurrence of a repeating event: the whole series.
     series: Option<SeriesDto>,
 }
@@ -417,18 +547,29 @@ pub struct DetailDto {
 /// What the edit form needs: this event's times and, for repeating events, the series.
 #[tauri::command]
 pub async fn google_event_detail(app: AppHandle, st: State<'_, GoogleState>, calendar_id: String, event_id: String) -> Result<DetailDto, String> {
-    let token = access_token(&app, &st).await?;
-    let e = fetch_event(&st, &token, &calendar_id, &event_id).await?;
-    let (start, end, all_day) = times_of(&e).ok_or_else(|| "unexpected response from Google".to_string())?;
+    let unexpected = || "unexpected response from Google".to_string();
+    let e = fetch_event(&app, &st, &calendar_id, &event_id).await?;
+    let times = times_of(&e).ok_or_else(unexpected)?;
     let series = match e["recurringEventId"].as_str() {
         Some(sid) => {
-            let m = fetch_event(&st, &token, &calendar_id, sid).await?;
-            let (s, en, ad) = times_of(&m).ok_or_else(|| "unexpected response from Google".to_string())?;
-            Some(SeriesDto { id: sid.to_string(), start: s, end: en, all_day: ad, recurrence: rule_of(&m) })
+            let m = fetch_event(&app, &st, &calendar_id, sid).await?;
+            Some(SeriesDto { id: sid.to_string(), times: times_of(&m).ok_or_else(unexpected)?, recurrence: rule_of(&m) })
         }
         None => None,
     };
-    Ok(DetailDto { start, end, all_day, series })
+    Ok(DetailDto { times, series })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewTimes {
+    all_day: bool,
+    /// `YYYY-MM-DD` (all-day) or an RFC 3339 instant (timed).
+    start: String,
+    end: String,
+    /// The zones the event keeps (timed events).
+    start_time_zone: String,
+    end_time_zone: String,
 }
 
 #[derive(Deserialize)]
@@ -437,84 +578,67 @@ pub struct UpdateEventArgs {
     calendar_id: String,
     /// The event to change: an occurrence's id, or a series' id to change every occurrence.
     event_id: String,
-    title: String,
-    all_day: bool,
-    /// `YYYY-MM-DD` (all-day) or local `YYYY-MM-DDTHH:MM:SS` (timed).
-    start: String,
-    end: String,
-    time_zone: String,
+    /// `None` leaves the title alone.
+    title: Option<String>,
+    /// `None` leaves start and end alone.
+    times: Option<NewTimes>,
     /// When false the repeat rule is left alone.
     set_recurrence: bool,
     /// New rule, e.g. `RRULE:FREQ=WEEKLY`; empty/None with `set_recurrence` stops it repeating.
     recurrence: Option<String>,
 }
 
-#[tauri::command]
-pub async fn google_update(app: AppHandle, st: State<'_, GoogleState>, args: UpdateEventArgs) -> Result<(), String> {
-    let token = access_token(&app, &st).await?;
-    // The other of date / dateTime is nulled so an all-day event can become timed and back.
-    let mut body = if args.all_day {
-        json!({
-            "summary": args.title,
-            "start": { "date": args.start, "dateTime": null, "timeZone": null },
-            "end": { "date": args.end, "dateTime": null, "timeZone": null },
-        })
-    } else {
-        json!({
-            "summary": args.title,
-            "start": { "dateTime": args.start, "timeZone": args.time_zone, "date": null },
-            "end": { "dateTime": args.end, "timeZone": args.time_zone, "date": null },
-        })
-    };
+/// The PATCH body: only the fields being changed.
+fn update_body(args: &UpdateEventArgs) -> Value {
+    let mut body = json!({});
+    if let Some(title) = &args.title {
+        body["summary"] = json!(title);
+    }
+    if let Some(t) = &args.times {
+        // the other of date / dateTime is nulled so an all-day event can become timed and back
+        let side = |value: &str, zone: &str| {
+            if t.all_day {
+                json!({ "date": value, "dateTime": null, "timeZone": null })
+            } else {
+                json!({ "dateTime": value, "timeZone": zone, "date": null })
+            }
+        };
+        body["start"] = side(&t.start, &t.start_time_zone);
+        body["end"] = side(&t.end, &t.end_time_zone);
+    }
     if args.set_recurrence {
-        body["recurrence"] = match args.recurrence.filter(|r| !r.is_empty()) {
+        body["recurrence"] = match args.recurrence.as_deref().filter(|r| !r.is_empty()) {
             Some(r) => json!([r]),
             None => Value::Null,
         };
     }
-    let resp = st
-        .client
-        .patch(event_url(&args.calendar_id, &args.event_id)?)
-        .bearer_auth(&token)
-        .json(&body)
-        .send()
-        .await
-        .map_err(friendly)?;
-    if !resp.status().is_success() {
-        return Err(api_error(resp).await);
-    }
+    body
+}
+
+#[tauri::command]
+pub async fn google_update(app: AppHandle, st: State<'_, GoogleState>, args: UpdateEventArgs) -> Result<(), String> {
+    let url = event_url(&args.calendar_id, &args.event_id)?;
+    send(&app, &st, st.client.patch(url).json(&update_body(&args))).await?;
     Ok(())
 }
 
 /// Move an event (or a whole series, by its series id) to another calendar. Its id stays the same.
 #[tauri::command]
 pub async fn google_move(app: AppHandle, st: State<'_, GoogleState>, calendar_id: String, event_id: String, destination: String) -> Result<(), String> {
-    let token = access_token(&app, &st).await?;
     let mut url = event_url(&calendar_id, &event_id)?;
     url.path_segments_mut().map_err(|_| "bad url".to_string())?.push("move");
-    let resp = st
-        .client
-        .post(url)
-        .query(&[("destination", destination.as_str())])
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(friendly)?;
-    if !resp.status().is_success() {
-        return Err(api_error(resp).await);
-    }
+    send(&app, &st, st.client.post(url).query(&[("destination", destination.as_str())])).await?;
     Ok(())
 }
 
 /// Delete an event, or a whole series when given the series id. Already gone (410) counts as done.
 #[tauri::command]
 pub async fn google_delete(app: AppHandle, st: State<'_, GoogleState>, calendar_id: String, event_id: String) -> Result<(), String> {
-    let token = access_token(&app, &st).await?;
-    let resp = st.client.delete(event_url(&calendar_id, &event_id)?).bearer_auth(&token).send().await.map_err(friendly)?;
-    if !resp.status().is_success() && resp.status().as_u16() != 410 {
-        return Err(api_error(resp).await);
+    match send(&app, &st, st.client.delete(event_url(&calendar_id, &event_id)?)).await {
+        Ok(_) => Ok(()),
+        Err(e) if e.status == Some(410) => Ok(()),
+        Err(e) => Err(e.into()),
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -536,11 +660,16 @@ const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>calibre</titl
 <div style=\"text-align:center\"><h2 style=\"margin:0 0 8px\">You're signed in</h2>\
 <p style=\"color:#8b93a7;margin:0\">You can close this tab and go back to calibre.</p></div>";
 
+const CANCELLED: &str = "Sign-in was cancelled";
+
 /// Wait for Google's redirect on `listener`; returns the authorization code.
-fn wait_for_code(listener: TcpListener, expected_state: &str) -> Result<String, String> {
+fn wait_for_code(listener: TcpListener, expected_state: &str, cancel: &AtomicBool) -> Result<String, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let deadline = Instant::now() + Duration::from_secs(300);
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
         if Instant::now() > deadline {
             return Err("Sign-in timed out - please try again".into());
         }
@@ -569,7 +698,7 @@ fn wait_for_code(listener: TcpListener, expected_state: &str) -> Result<String, 
         // browsers also poke /favicon.ico and open idle connections: ignore anything without a result
         if let Some(err) = params.get("error") {
             respond(&mut stream, "<!doctype html><meta charset=utf-8><body style=\"font:16px system-ui\">Sign-in was cancelled. You can close this tab.");
-            return Err(if err == "access_denied" { "Sign-in was cancelled".into() } else { format!("Google sign-in failed: {err}") });
+            return Err(if err == "access_denied" { CANCELLED.into() } else { format!("Google sign-in failed: {err}") });
         }
         if let Some(code) = params.get("code") {
             if params.get("state").map(String::as_str) != Some(expected_state) {
@@ -586,6 +715,8 @@ fn wait_for_code(listener: TcpListener, expected_state: &str) -> Result<String, 
 #[tauri::command]
 pub async fn google_sign_in(app: AppHandle, st: State<'_, GoogleState>) -> Result<(), String> {
     let client = client_config(&app)?;
+
+    let cancel = st.new_sign_in();
 
     // PKCE + CSRF state
     let verifier = random_string(64);
@@ -617,7 +748,8 @@ pub async fn google_sign_in(app: AppHandle, st: State<'_, GoogleState>) -> Resul
         .map_err(|e| format!("Couldn't open your browser ({e}). Open this link yourself: {auth_url}"))?;
 
     let expected = state.clone();
-    let code = tauri::async_runtime::spawn_blocking(move || wait_for_code(listener, &expected))
+    let waiting = cancel.clone();
+    let code = tauri::async_runtime::spawn_blocking(move || wait_for_code(listener, &expected, &waiting))
         .await
         .map_err(|e| e.to_string())??;
 
@@ -644,6 +776,10 @@ pub async fn google_sign_in(app: AppHandle, st: State<'_, GoogleState>) -> Resul
     let access = body["access_token"].as_str().ok_or("no access token in response")?.to_string();
     let ttl = body["expires_in"].as_u64().unwrap_or(3000).saturating_sub(60);
 
+    if cancel.load(Ordering::Relaxed) {
+        return Err(CANCELLED.into());
+    }
+
     let tok = StoredToken {
         client_id: client.client_id.clone(),
         client_secret: client.client_secret.clone(),
@@ -654,6 +790,12 @@ pub async fn google_sign_in(app: AppHandle, st: State<'_, GoogleState>) -> Resul
     remember_client(&app, &client);
     *st.access.lock().await = Some((access, Instant::now() + Duration::from_secs(ttl)));
     Ok(())
+}
+
+/// Give up on the sign-in that is waiting for the browser.
+#[tauri::command]
+pub fn google_sign_in_cancel(st: State<'_, GoogleState>) {
+    st.cancel_sign_in();
 }
 
 #[tauri::command]
@@ -676,7 +818,8 @@ mod tests {
     /// Send one raw HTTP request to `port`, return the response text.
     fn request(port: u16, line: &str) -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        write!(s, "{line}\r\nHost: x\r\n\r\n").unwrap();
+        // one write: the listener reads once, and closing with bytes unread would reset the socket
+        s.write_all(format!("{line}\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
         let mut out = String::new();
         s.read_to_string(&mut out).unwrap();
         out
@@ -685,7 +828,7 @@ mod tests {
     fn run(requests: Vec<&'static str>, state: &'static str) -> (Result<String, String>, Vec<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let waiter = std::thread::spawn(move || wait_for_code(listener, state));
+        let waiter = std::thread::spawn(move || wait_for_code(listener, state, &AtomicBool::new(false)));
         let replies: Vec<String> = requests.into_iter().map(|r| request(port, r)).collect();
         (waiter.join().unwrap(), replies)
     }
@@ -714,5 +857,91 @@ mod tests {
         // RFC 7636 appendix B
         let c = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(b"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"));
         assert_eq!(c, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[test]
+    fn stops_waiting_when_cancelled() {
+        let st = GoogleState::new();
+        let first = st.new_sign_in();
+        let second = st.new_sign_in();
+        assert!(first.load(Ordering::Relaxed), "a new sign-in cancels the earlier one");
+        st.cancel_sign_in();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert_eq!(wait_for_code(listener, "x", &second).unwrap_err(), CANCELLED);
+    }
+
+    #[test]
+    fn retries_rate_limits_always_and_server_errors_only_when_repeatable() {
+        assert!(retry_delay(&Method::POST, 429, "", 0).is_some());
+        assert!(retry_delay(&Method::POST, 403, "userRateLimitExceeded", 0).is_some());
+        assert!(retry_delay(&Method::GET, 503, "", 0).is_some());
+        assert!(retry_delay(&Method::POST, 503, "", 0).is_none());
+        assert!(retry_delay(&Method::GET, 403, "forbidden", 0).is_none());
+        assert!(retry_delay(&Method::GET, 404, "", 0).is_none());
+        assert!(retry_delay(&Method::GET, 503, "", 3).is_none());
+        assert!(retry_delay(&Method::GET, 503, "", 2) > retry_delay(&Method::GET, 503, "", 0));
+    }
+
+    fn event(id: &str) -> EventDto {
+        map_event(&json!({ "id": id, "start": { "date": "2026-01-01" }, "end": { "date": "2026-01-02" } }), "c").unwrap()
+    }
+
+    #[test]
+    fn one_failing_calendar_is_reported_not_dropped_silently() {
+        let ids = ["a".to_string(), "b".to_string()];
+        let out = collect_events(&ids, vec![Ok(vec![event("1")]), Err("boom".into())]).unwrap();
+        assert_eq!(out.events.len(), 1);
+        assert_eq!(out.failed.len(), 1);
+        assert_eq!(out.failed[0].calendar_id, "b");
+    }
+
+    #[test]
+    fn it_is_an_error_when_every_calendar_fails() {
+        let ids = ["a".to_string()];
+        assert_eq!(collect_events(&ids, vec![Err("boom".into())]).err().unwrap(), "boom");
+        assert!(collect_events(&[], vec![]).is_ok());
+    }
+
+    fn update(title: Option<&str>, times: Option<NewTimes>, set_recurrence: bool) -> Value {
+        update_body(&UpdateEventArgs {
+            calendar_id: "c".into(),
+            event_id: "e".into(),
+            title: title.map(str::to_string),
+            times,
+            set_recurrence,
+            recurrence: None,
+        })
+    }
+
+    #[test]
+    fn a_title_edit_sends_only_the_title() {
+        assert_eq!(update(Some("New"), None, false), json!({ "summary": "New" }));
+    }
+
+    #[test]
+    fn new_times_keep_their_zones_and_clear_the_other_kind() {
+        let t = NewTimes {
+            all_day: false,
+            start: "2026-01-01T09:00:00Z".into(),
+            end: "2026-01-01T10:00:00Z".into(),
+            start_time_zone: "Europe/London".into(),
+            end_time_zone: "Asia/Tehran".into(),
+        };
+        let body = update(None, Some(t), true);
+        assert_eq!(body["start"], json!({ "dateTime": "2026-01-01T09:00:00Z", "timeZone": "Europe/London", "date": null }));
+        assert_eq!(body["end"]["timeZone"], "Asia/Tehran");
+        assert!(body.get("summary").is_none());
+        assert!(body["recurrence"].is_null() && body.get("recurrence").is_some());
+    }
+
+    #[test]
+    fn detail_reports_the_time_zones() {
+        let t = times_of(&json!({
+            "start": { "dateTime": "2026-01-01T09:00:00Z", "timeZone": "Europe/London" },
+            "end": { "dateTime": "2026-01-01T10:00:00Z" },
+        }))
+        .unwrap();
+        assert_eq!(serde_json::to_value(&t).unwrap()["startTimeZone"], "Europe/London");
+        assert!(t.end_time_zone.is_none() && !t.all_day);
     }
 }

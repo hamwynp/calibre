@@ -90,6 +90,10 @@ export class DemoProvider implements CalendarProvider {
     return CALENDARS;
   }
 
+  cachedCalendars(): Calendar[] {
+    return CALENDARS;
+  }
+
   async listEvents(from: Date, to: Date): Promise<CalEvent[]> {
     const out: CalEvent[] = [];
     for (const e of this.events) {

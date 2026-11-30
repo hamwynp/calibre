@@ -3,7 +3,7 @@ import { $, el } from "./ui";
 
 /**
  * The "Delete this event?" box. For a repeating event it also asks which part to delete.
- * j/k pick, Enter deletes, Esc cancels. Resolves with the chosen scope, or null when cancelled.
+ * j/k pick, Enter deletes (unless Cancel is focused), Esc cancels. Resolves with the chosen scope, or null when cancelled.
  */
 export function createConfirm(): { askDelete: (title: string, recurring: boolean) => Promise<EditScope | null>; isOpen: () => boolean } {
   const overlay = $<HTMLDivElement>("confirm");
@@ -43,7 +43,8 @@ export function createConfirm(): { askDelete: (title: string, recurring: boolean
     );
   }
 
-  ok.addEventListener("click", () => finish(recurring && idx === 1 ? "all" : "one"));
+  const chosen = (): EditScope => (recurring && idx === 1 ? "all" : "one");
+  ok.addEventListener("click", () => finish(chosen()));
   cancel.addEventListener("click", () => finish(null));
   overlay.addEventListener("mousedown", (e) => {
     if (e.target === overlay) finish(null);
@@ -51,7 +52,8 @@ export function createConfirm(): { askDelete: (title: string, recurring: boolean
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey && (e.key === "/" || e.key === "?")) return; // help is handled globally
     if (e.key === "Escape") finish(null);
-    else if (e.key === "Enter") finish(recurring && idx === 1 ? "all" : "one");
+    // Enter presses the focused button: on Cancel it must not delete
+    else if (e.key === "Enter") finish(document.activeElement === cancel ? null : chosen());
     else if (recurring && (e.key === "j" || e.key === "ArrowDown")) (idx = 1), renderOpts();
     else if (recurring && (e.key === "k" || e.key === "ArrowUp")) (idx = 0), renderOpts();
     else if (e.key === "Tab") {

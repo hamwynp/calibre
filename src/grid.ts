@@ -1,6 +1,7 @@
 import { jalaliOf } from "./jalali";
 import type { CalEvent, Task } from "./types";
 import { DAYS, fmtTime, hoursOf, sameDay } from "./dates";
+import { dragAllDay, dragTimed, type TimeSlot } from "./dragcreate";
 import { stripItems, timedItems } from "./layout";
 import { navKey } from "./nav";
 import { $, el } from "./ui";
@@ -67,6 +68,14 @@ export interface GridCtx {
   cursor?: string | null;
   /** Right-click on an event. */
   onEventMenu?: (ev: CalEvent, x: number, y: number) => void;
+  /** Left-click on an event, as drawn on `day`. */
+  onEventOpen: (ev: CalEvent, day: Date) => void;
+  /** An empty part of a day column was clicked or dragged over. */
+  onCreateTimed: (day: Date, slot: TimeSlot) => void;
+  /** Empty all-day cells were clicked or dragged over (first and last day, inclusive). */
+  onCreateAllDay: (first: Date, last: Date) => void;
+  /** 24-hour labels down the side. */
+  hour24: boolean;
 }
 
 /**
@@ -75,7 +84,7 @@ export interface GridCtx {
  * the "now" line. Returns the strip height (px) so callers can scroll to "now".
  */
 export function renderGrid(ctx: GridCtx): number {
-  const { days, events, tasks, colorOf, now, shamsi, onEventMenu, cursor } = ctx;
+  const { days, events, tasks, colorOf, now, shamsi, onEventMenu, onEventOpen, cursor, hour24 } = ctx;
   const dayhead = $<HTMLDivElement>("dayhead");
   const inner = $<HTMLDivElement>("inner");
   const HOUR = hourPx();
@@ -93,14 +102,16 @@ export function renderGrid(ctx: GridCtx): number {
   }
 
   const strips = days.map((d) => stripItems(events, tasks, d, colorOf));
-  const rows = Math.min(STRIP_MAX, Math.max(0, ...strips.map((a) => a.length)));
-  const stripH = rows > 0 ? rows * STRIP_ROW + 8 : 0;
+  // always at least one row: it is where you click to add an all-day event
+  const rows = Math.min(STRIP_MAX, Math.max(1, ...strips.map((a) => a.length)));
+  const stripH = rows * STRIP_ROW + 8;
 
   inner.replaceChildren();
-  if (rows > 0) {
+  {
     const strip = el("div", "strip");
     strip.style.height = stripH + "px";
     strip.append(el("div", "lbl", "all-day"));
+    const cells: HTMLElement[] = [];
     for (const [di, list] of strips.entries()) {
       const cell = el("div", "sc");
       const over = list.length > STRIP_MAX;
@@ -120,13 +131,18 @@ export function renderGrid(ctx: GridCtx): number {
           c.style.background = it.color;
           c.textContent = (it.recurring ? "↻ " : "") + it.title;
           const ev = it.ev;
-          if (ev) c.addEventListener("contextmenu", (e) => (e.preventDefault(), onEventMenu?.(ev, e.clientX, e.clientY)));
+          if (ev) {
+            c.addEventListener("contextmenu", (e) => (e.preventDefault(), onEventMenu?.(ev, e.clientX, e.clientY)));
+            c.addEventListener("click", () => onEventOpen(ev, days[di]!));
+          }
         }
         cell.append(c);
       }
       if (over) cell.append(el("div", "more", `+${list.length - (STRIP_MAX - 1)} more`));
       strip.append(cell);
+      cells.push(cell);
     }
+    dragAllDay(cells, (a, b) => ctx.onCreateAllDay(days[a]!, days[b]!));
     inner.append(strip);
   }
 
@@ -137,7 +153,7 @@ export function renderGrid(ctx: GridCtx): number {
     line.style.top = h * HOUR + "px";
     hours.append(line);
     if (h > 0) {
-      const lab = el("div", "hlab", `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? "am" : "pm"}`);
+      const lab = el("div", "hlab", hour24 ? `${String(h).padStart(2, "0")}:00` : `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? "am" : "pm"}`);
       lab.style.top = h * HOUR + "px";
       labels.append(lab);
     }
@@ -163,7 +179,10 @@ export function renderGrid(ctx: GridCtx): number {
         b.append(el("b", "", (it.recurring ? "↻ " : "") + it.title));
         if ((it.e - it.s) * HOUR >= 34) b.append(el("small", "", it.sub));
         const ev = it.ev;
-        if (ev) b.addEventListener("contextmenu", (e) => (e.preventDefault(), onEventMenu?.(ev, e.clientX, e.clientY)));
+        if (ev) {
+          b.addEventListener("contextmenu", (e) => (e.preventDefault(), onEventMenu?.(ev, e.clientX, e.clientY)));
+          b.addEventListener("click", () => onEventOpen(ev, d));
+        }
       }
       col.append(b);
     }
@@ -172,6 +191,7 @@ export function renderGrid(ctx: GridCtx): number {
       line.style.top = hoursOf(now) * HOUR + "px";
       col.append(line);
     }
+    dragTimed(col, HOUR, (slot) => ctx.onCreateTimed(d, slot));
     hours.append(col);
   }
   inner.append(hours);
