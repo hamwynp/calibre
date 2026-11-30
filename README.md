@@ -4,6 +4,8 @@ An open-source, keyboard-first Google Calendar app that runs on any OS.
 
 > Status: early prototype. Week, day, month and list views, Google Calendar sync, an add-event form with recurring events, and Taskwarrior tasks (see [docs/PLAN.md](docs/PLAN.md)).
 
+> Working on the code (human or AI agent)? Start with [AGENTS.md](AGENTS.md): file map, commands, invariants and token-saving rules. Deeper contracts are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Goals
 
 - **Fast and keyboard-driven**: vim-style keys (`h`/`l` week, `j`/`k` scroll, `a` add, `t` today).

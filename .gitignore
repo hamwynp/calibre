@@ -12,6 +12,11 @@ lerna-debug.log*
 *.local
 *.log
 logs
+# graphify: keep the queryable graph + report, drop generated/verbose output
+graphify-out/cache/
+graphify-out/graph.html
+graphify-out/manifest.json
+graphify-out/.graphify_*
 # Logs
 *.njsproj
 node_modules
