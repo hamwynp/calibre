@@ -35,7 +35,8 @@ export default defineConfig(() => ({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
+    // an address, not "localhost": that can mean ::1, which some VPN / TUN setups break
+    host: host || "127.0.0.1",
     hmr: host
       ? {
           protocol: "ws",

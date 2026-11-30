@@ -28,7 +28,7 @@ Requires Node 22.12+, Rust 1.88+, and [Tauri's system dependencies](https://taur
 ```sh
 npm install
 npm run tauri dev     # desktop app
-npm run dev           # just the UI in a browser (http://localhost:1420)
+npm run dev           # just the UI in a browser (http://127.0.0.1:1420)
 ```
 
 Checks (CI runs the same):
