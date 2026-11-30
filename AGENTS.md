@@ -162,8 +162,9 @@ and document them here.
 - Start from this file. Then open only the files the task names; use `grep`/`rg` with context
   instead of reading a whole file when you know a symbol.
 - For "how does X work?" / "what calls Y?" questions, try
-  `graphify query "..." --budget 800` first (the graph is committed). Do not read
-  `graphify-out/graph.json` or `graph.html` directly.
+  `graphify query "..." --budget 800` first (the graph is committed; if the CLI is not installed,
+  fall back to `grep`). Its line numbers can lag behind the code, so trust the live file. Do not
+  read `graphify-out/graph.json` or `graph.html` directly.
 - Do not scan/read: `package-lock.json`, `src-tauri/Cargo.lock`, `node_modules/`, `dist/`,
   `releases/`, `src-tauri/target/`, `graphify-out/cache/`.
 - Prefer `npm run typecheck` over a full build; don't run `npm install`/`cargo build` unless the
