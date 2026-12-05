@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { jalaliMonthLabel, toJalali } from "../src/jalali";
 import { monthCells } from "../src/month";
 import { parseRRule, toRRule } from "../src/recurrence";
-import { clockOf, lengthOf, slotFromDrag } from "../src/dragcreate";
+import { clockOf, lengthOf, slotFromDrag, snapMinutes } from "../src/dragcreate";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/store";
 import { fmtKey } from "../src/dates";
 
@@ -70,5 +70,15 @@ describe("settings", () => {
     expect(parseSettings(null)).toEqual(DEFAULT_SETTINGS);
     expect(parseSettings({ shamsi: false, weekStart: 3, theme: "pink" })).toEqual({ ...DEFAULT_SETTINGS, shamsi: false });
     expect(parseSettings({ weekStart: 6, hour24: true, theme: "light" })).toMatchObject({ weekStart: 6, hour24: true, theme: "light" });
+  });
+});
+
+describe("dragging an event", () => {
+  it("moves in quarter hours, either way", () => {
+    expect(snapMinutes(0, 40)).toBe(0);
+    expect(snapMinutes(4, 40)).toBe(0); // a shake is not a move
+    expect(snapMinutes(10, 40)).toBe(15);
+    expect(snapMinutes(-21, 40)).toBe(-30);
+    expect(snapMinutes(40, 40)).toBe(60);
   });
 });

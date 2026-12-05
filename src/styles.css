@@ -377,3 +377,7 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 /* shown as free: striped; not yet synced: dashed edge */
 .ev.free { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--text) 5%, transparent) 6px 12px); }
 .ev.pending { border-left-style: dashed; opacity: 0.85; }
+.card.confirm button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.ev.movable { cursor: grab; }
+.ev.movable::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
+.ev.dragging { cursor: grabbing; z-index: 6; box-shadow: 0 8px 24px var(--shadow); filter: brightness(1.15); }

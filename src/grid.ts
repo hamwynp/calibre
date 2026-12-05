@@ -1,7 +1,7 @@
 import { jalaliOf } from "./jalali";
 import type { CalEvent, Task } from "./types";
-import { DAYS, fmtTime, hoursOf, sameDay } from "./dates";
-import { dragAllDay, dragTimed, type TimeSlot } from "./dragcreate";
+import { addDays, DAYS, fmtTime, hoursOf, sameDay } from "./dates";
+import { dragAllDay, dragEvent, dragTimed, type EventDrag, type TimeSlot } from "./dragcreate";
 import { stripItems, timedItems } from "./layout";
 import { navKey } from "./nav";
 import { $, el } from "./ui";
@@ -90,6 +90,10 @@ export interface GridCtx {
   viewHeight: number;
   /** "+N more" was clicked under a day. */
   onShowDay?: (day: Date) => void;
+  /** Can this event be dragged (its calendar is writable)? */
+  canEdit?: (ev: CalEvent) => boolean;
+  /** An event was dragged to new times. */
+  onMoveEvent?: (ev: CalEvent, start: Date, end: Date) => void;
 }
 
 /**
@@ -194,8 +198,9 @@ export function renderGrid(ctx: GridCtx): number {
   }
   hours.prepend(labels);
 
-  for (const d of days) {
-    const col = el("div", "col" + (sameDay(d, now) ? " today" : ""));
+  const dayCols = days.map((d) => el("div", "col" + (sameDay(d, now) ? " today" : "")));
+  for (const [di, d] of days.entries()) {
+    const col = dayCols[di]!;
     for (const it of timedItems(events, tasks, d, colorOf, fmtTime, 22 / HOUR)) {
       const b = el("div", "ev" + (it.kind === "task" ? " tk" : "") + (it.ev?.transparent ? " free" : "") + (it.ev?.pending ? " pending" : "") + (it.ev && cursor && navKey(it.ev, d) === cursor ? " kcur" : ""));
       b.style.top = it.s * HOUR + "px";
@@ -220,6 +225,24 @@ export function renderGrid(ctx: GridCtx): number {
         if (ev) {
           b.addEventListener("contextmenu", (e) => (e.preventDefault(), onEventMenu?.(ev, e.clientX, e.clientY)));
           b.addEventListener("click", () => onEventOpen(ev, d));
+          if (ctx.onMoveEvent && ctx.canEdit?.(ev)) {
+            b.classList.add("movable");
+            const moved = (m: EventDrag): [Date, Date] => {
+              const shift = (t: Date, min: number, days: number) => new Date(addDays(t, days).getTime() + min * 60_000);
+              return m.resize ? [ev.start, shift(ev.end, m.minutes, 0)] : [shift(ev.start, m.minutes, m.days), shift(ev.end, m.minutes, m.days)];
+            };
+            dragEvent(
+              b,
+              dayCols,
+              di,
+              HOUR,
+              (m) => {
+                const [s2, e2] = moved(m);
+                return `${fmtTime(s2)} – ${fmtTime(e2)}`;
+              },
+              (m) => ctx.onMoveEvent!(ev, ...moved(m)),
+            );
+          }
         }
       }
       col.append(b);

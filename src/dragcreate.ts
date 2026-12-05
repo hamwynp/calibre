@@ -34,7 +34,7 @@ let active = false;
 export const dragging = (): boolean => active;
 
 /** Follow the mouse from `down` until release; Esc or leaving the window cancels. */
-function track(down: MouseEvent, move: (e: MouseEvent) => void, done: (e: MouseEvent) => void, cleanup: () => void): void {
+export function track(down: MouseEvent, move: (e: MouseEvent) => void, done: (e: MouseEvent) => void, cleanup: () => void): void {
   if (down.button !== 0 || active) return;
   down.preventDefault(); // no text selection while dragging
   active = true;
@@ -112,5 +112,87 @@ export function dragAllDay(cells: HTMLElement[], create: (first: number, last: n
         () => mark(1, 0),
       );
     });
+  });
+}
+
+const EDGE_PX = 6;
+const MOVE_PX = 4;
+
+/** Where a dragged event would go: minutes moved, days moved, and minutes added at the end (resize). */
+export interface EventDrag {
+  minutes: number;
+  days: number;
+  resize: boolean;
+}
+
+/** Snap a vertical drag of `dy` px to quarter hours. */
+export const snapMinutes = (dy: number, hourPx: number): number => Math.round(((dy / hourPx) * 60) / SNAP) * SNAP;
+
+/**
+ * Drag an event on the time grid: from the middle to move it (across days in the week view), from
+ * its bottom edge to change its length. A press that doesn't move is left to be a click.
+ * `cols` are the day columns, `day` the index of the event's own column.
+ */
+export function dragEvent(
+  box: HTMLElement,
+  cols: HTMLElement[],
+  day: number,
+  hourPx: number,
+  label: (d: EventDrag) => string,
+  done: (d: EventDrag) => void,
+): void {
+  box.addEventListener("mousedown", (down) => {
+    if (down.button !== 0 || active) return;
+    const r = box.getBoundingClientRect();
+    const resize = r.bottom - down.clientY <= EDGE_PX;
+    const top0 = parseFloat(box.style.top);
+    const h0 = parseFloat(box.style.height);
+    const home = box.parentElement!;
+    const small = box.querySelector("small");
+    const text0 = small?.textContent ?? "";
+    let moved = false;
+    let d: EventDrag = { minutes: 0, days: 0, resize };
+    const colAt = (x: number): number => {
+      const i = cols.findIndex((c) => x < c.getBoundingClientRect().right);
+      return i < 0 ? cols.length - 1 : i;
+    };
+    track(
+      down,
+      (e) => {
+        if (!moved && Math.abs(e.clientY - down.clientY) < MOVE_PX && Math.abs(e.clientX - down.clientX) < MOVE_PX) return;
+        moved = true;
+        box.classList.add("dragging");
+        const minutes = snapMinutes(e.clientY - down.clientY, hourPx);
+        if (resize) {
+          d = { minutes: Math.max(minutes, SNAP - (h0 / hourPx) * 60), days: 0, resize };
+          box.style.height = Math.max(h0 + (d.minutes / 60) * hourPx, (SNAP / 60) * hourPx) + "px";
+        } else {
+          const col = colAt(e.clientX);
+          d = { minutes, days: col - day, resize };
+          box.style.top = top0 + (minutes / 60) * hourPx + "px";
+          if (cols[col] && box.parentElement !== cols[col]) cols[col]!.append(box);
+        }
+        if (small) small.textContent = label(d);
+        else box.title = label(d);
+      },
+      () => {
+        if (!moved) return;
+        // the click that follows the release is not "open this event"
+        box.addEventListener("click", (c) => c.stopImmediatePropagation(), { capture: true, once: true });
+        if (d.minutes || d.days) done(d);
+        else undo();
+      },
+      () => {},
+    );
+    const undo = () => {
+      box.style.top = top0 + "px";
+      box.style.height = h0 + "px";
+      if (box.parentElement !== home) home.append(box);
+      if (small) small.textContent = text0;
+      box.classList.remove("dragging");
+    };
+    // Esc / leaving the window: put it back
+    const cancel = (e: KeyboardEvent) => e.key === "Escape" && moved && undo();
+    document.addEventListener("keydown", cancel, { capture: true, once: true });
   });
 }

@@ -5,7 +5,11 @@ import { $, el, keyOf } from "./ui";
  * The "Delete this event?" box. For a repeating event it also asks which part to delete.
  * j/k pick, Enter deletes (unless Cancel is focused), Esc cancels. Resolves with the chosen scope, or null when cancelled.
  */
-export function createConfirm(): { askDelete: (title: string, recurring: boolean) => Promise<EditScope | null>; isOpen: () => boolean } {
+export function createConfirm(): {
+  askDelete: (title: string, recurring: boolean) => Promise<EditScope | null>;
+  askMove: (title: string) => Promise<EditScope | null>;
+  isOpen: () => boolean;
+} {
   const overlay = $<HTMLDivElement>("confirm");
   const heading = $<HTMLElement>("confirm-title");
   const msg = $<HTMLElement>("confirm-msg");
@@ -65,20 +69,27 @@ export function createConfirm(): { askDelete: (title: string, recurring: boolean
     e.stopPropagation();
   });
 
+  function ask(head: string, text: string, isRecurring: boolean, okLabel: string, danger: boolean): Promise<EditScope | null> {
+    finish(null); // never leave an earlier question hanging
+    recurring = isRecurring;
+    idx = 0;
+    heading.textContent = head;
+    msg.textContent = text;
+    ok.replaceChildren(okLabel + " ", Object.assign(document.createElement("kbd"), { textContent: "Enter" }));
+    ok.classList.toggle("danger", danger);
+    ok.classList.toggle("primary", !danger);
+    renderOpts();
+    overlay.hidden = false;
+    overlay.focus();
+    return new Promise((resolve) => {
+      done = resolve;
+    });
+  }
+
   return {
     isOpen,
-    askDelete(title, isRecurring) {
-      finish(null); // never leave an earlier question hanging
-      recurring = isRecurring;
-      idx = 0;
-      heading.textContent = "Delete event?";
-      msg.textContent = isRecurring ? `"${title}" is part of a repeating series.` : `"${title}" will be removed from your calendar.`;
-      renderOpts();
-      overlay.hidden = false;
-      overlay.focus();
-      return new Promise((resolve) => {
-        done = resolve;
-      });
-    },
+    askDelete: (title, isRecurring) =>
+      ask("Delete event?", isRecurring ? `"${title}" is part of a repeating series.` : `"${title}" will be removed from your calendar.`, isRecurring, "Delete", true),
+    askMove: (title) => ask("Change a repeating event?", `"${title}" is part of a repeating series. Change the time of:`, true, "Save", false),
   };
 }

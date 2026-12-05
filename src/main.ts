@@ -272,6 +272,8 @@ function render(mode: ScrollMode): void {
       hour24: settings.hour24,
       viewHeight: scroller.clientHeight,
       onShowDay: view === "week" ? (d) => setView("day", d) : undefined,
+      canEdit: (ev) => !isReadOnly(ev),
+      onMoveEvent: (ev, start, end) => void moveEvent(ev, start, end),
       cursor: kcur,
       onEventMenu: eventMenu,
       onEventOpen: openEvent,
@@ -668,6 +670,46 @@ async function startDelete(ev: CalEvent): Promise<void> {
     kcur = all.length ? all[Math.min(at, all.length - 1)]!.key : null;
     render("keep");
   }
+}
+
+/** An event was dragged to new times: save them (for a repeating one, ask this one or the series). */
+async function moveEvent(ev: CalEvent, start: Date, end: Date): Promise<void> {
+  if (busy) return void render("keep");
+  busy = "Saving…";
+  renderStatus();
+  try {
+    const src = await provider.loadForEdit(ev);
+    let scope: "one" | "all" = "one";
+    let s = start;
+    let e = end;
+    if (src.series) {
+      busy = "";
+      const chosen = await confirm.askMove(ev.title);
+      if (!chosen) return void render("keep");
+      scope = chosen;
+      busy = "Saving…";
+      renderStatus();
+      if (scope === "all") {
+        // the series moves by the same amount; a whole series only changes its time of day here
+        if (!sameDay(start, ev.start)) {
+          notify("To move a whole series to another day, use Edit (e)");
+          return void render("keep");
+        }
+        const dStart = start.getTime() - ev.start.getTime();
+        const dEnd = end.getTime() - ev.end.getTime();
+        s = new Date(src.series.start.getTime() + dStart);
+        e = new Date(src.series.end.getTime() + dEnd);
+      }
+    }
+    await provider.updateEvent(ev, src, { title: ev.title, calendarId: ev.calendarId, start: s, end: e, allDay: false, timesChanged: true, recurrence: "keep" }, scope);
+    kcur = null;
+  } catch (err) {
+    showError(err);
+  } finally {
+    busy = "";
+    renderStatus();
+  }
+  await load("keep");
 }
 
 function eventMenu(ev: CalEvent, x: number, y: number): void {
