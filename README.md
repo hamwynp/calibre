@@ -1,87 +1,186 @@
+<div align="center">
+
 # calibre
 
-An open-source, keyboard-first Google Calendar app that runs on any OS.
+**A fast, keyboard-first Google Calendar app for Linux, macOS and Windows.**
 
-> Status: early prototype. Week, day, month and list views, Google Calendar sync, an add-event form with recurring events, and Taskwarrior tasks (see [docs/PLAN.md](docs/PLAN.md)).
+Vim-style keys, a clean dark (or light) look, offline cache, Shamsi dates and Taskwarrior tasks,
+in a small native app instead of a browser tab.
 
-## Goals
+[![build](https://github.com/hamwynp/calibre/actions/workflows/release.yml/badge.svg)](https://github.com/hamwynp/calibre/actions/workflows/release.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-a2cffe.svg)](LICENSE)
+![platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-8bd5ca.svg)
+![status](https://img.shields.io/badge/status-early%20prototype-eed49f.svg)
 
-- **Fast and keyboard-driven**: vim-style keys (`h`/`l` week, `j`/`k` scroll, `a` add, `t` today).
-- **Google Calendar sync**: read and write events, across all your calendars
-  (Exams, University, Birthdays, ...).
-- **Tasks alongside events**: all-day items and dated tasks stack at the top of the week.
-- **Looks good**: clean, macOS-inspired, crisp at any display scale.
-- **Cross-platform**: Linux, macOS, Windows.
-- **Offline-friendly**: cache events, keep drafts, and sync when Google is reachable
-  (works behind a VPN-only network).
-- **Open source** (MIT).
+![calibre week view](docs/screenshots/week.png)
 
-## Origin
+</div>
 
-This grows out of a Quickshell calendar widget (week grid, add-event form with a
-calendar picker, draft saving). Its behaviour is the reference for v0.1.
+## Why
 
-## Run it
+Google Calendar in a browser is slow to open, mouse-heavy, and gone when the network is.
+calibre is a native window that opens instantly from cache, is driven almost entirely
+from the keyboard, and talks to the Google Calendar API directly, with no server in between.
 
-Requires Node 22.12+, Rust 1.88+, and [Tauri's system dependencies](https://tauri.app/start/prerequisites/).
+## Features
+
+- **Four views**: week, day, month and an "Upcoming" list, with a mini calendar and a
+  per-calendar show/hide sidebar.
+- **Keyboard first**: `h`/`l` to move, `t` for today, `a` to add, `Tab` through events,
+  `e`/`y`/`x` to edit, duplicate or delete, `g` to jump to a date. `Ctrl+/` shows every
+  shortcut for the screen you're on. Shortcuts keep working on non-Latin keyboard layouts.
+- **Mouse friendly too**: click or drag an empty slot to create an event, click to edit,
+  right-click for a menu, and toolbar buttons for navigation and views.
+- **Real two-way Google sync**: all your calendars, create / edit / move / delete, repeating
+  events (this one or the whole series), and time zones kept intact on edit.
+- **Offline-friendly**: calendars and events are cached, so the app opens immediately and still
+  shows your week without a connection. The header says how fresh the data is.
+- **Shamsi (Jalali) dates** alongside Gregorian ones, and weeks starting on Saturday, Sunday or Monday.
+- **[Taskwarrior](https://taskwarrior.org) tasks** (if `task` is installed) in the all-day strip,
+  on the grid, and as priority dots in the month and list views.
+- **Themes**: dark, light, or follow the system. 12 or 24-hour clock.
+- **Private by design**: your sign-in token stays on your machine (owner-only file), and requests
+  go straight to Google.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/month.png" alt="Month view"></td>
+    <td><img src="docs/screenshots/list.png" alt="Upcoming list view"></td>
+  </tr>
+  <tr>
+    <td align="center">Month view</td>
+    <td align="center">Upcoming list</td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/light.png" alt="Light theme"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">Light theme</td>
+  </tr>
+</table>
+
+## Getting started
+
+There are no published installers yet; build it from source (it takes a few minutes the first time).
+
+**Requirements:** Node 22.12+, Rust 1.88+, and
+[Tauri's system dependencies](https://tauri.app/start/prerequisites/) for your OS.
 
 ```sh
+git clone https://github.com/hamwynp/calibre.git
+cd calibre
 npm install
-npm run tauri dev     # desktop app
-npm run dev           # just the UI in a browser (http://127.0.0.1:1420)
+npm run tauri dev      # run the desktop app
 ```
 
-Checks (CI runs the same):
+To try the interface without a Google account, run `npm run dev` and open
+<http://127.0.0.1:1420>. It runs on built-in demo data.
+
+### Connect Google Calendar
+
+calibre needs an OAuth client of your own (a one-time, five-minute setup in the Google Cloud
+console). Follow **[docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md)**, then press
+**Sign in with Google** in the app. If Google is blocked on your network, turn your VPN on.
+
+### Install it (Linux)
 
 ```sh
-npm test              # frontend tests (Vitest)
-npm run build         # type-check and build the UI (the Rust build needs it)
+scripts/install-local.sh   # builds, then installs to ~/.local/bin with a desktop entry and icon
+```
+
+On any OS, `npm run tauri build` makes installers (`.deb`/`.rpm`/AppImage, `.dmg`, `.msi`)
+under `src-tauri/target/release/bundle/`. Pushing a `v*` tag builds all three platforms in CI
+and drafts a GitHub release.
+
+## Keyboard shortcuts
+
+Press `Ctrl+/` anywhere in the app for the full list for that screen.
+
+| Everywhere | |
+| --- | --- |
+| `w` `d` `m` `s` | Week, day, month, list (schedule) view |
+| `h` / `l` (or `←` / `→`) | Previous / next week, day or month |
+| `t` | Today |
+| `a` | Add an event |
+| `g` | Go to a date (`2026-12-08`, `12-08`, `15`, `+30`, `-7`, `tomorrow`) |
+| `v` | Choose which calendars are shown |
+| `b` | Show / hide the sidebar |
+| `r` | Refresh from Google now |
+| `Ctrl+I` | Settings: theme, week start, 24-hour clock, Shamsi dates, sidebar |
+| `Ctrl+/` | Shortcuts for this screen |
+
+| Week, day and month | |
+| --- | --- |
+| `Tab` / `Shift+Tab` | Select the next / previous event |
+| `e` or `Enter` | Edit the selected event |
+| `y` | Duplicate it |
+| `x` or `Delete` | Delete it (asks first; for repeating events, this one or the series) |
+| `j` / `k`, `J` / `K` | Scroll, or jump to the bottom / top (week and day) |
+| `-` / `=`, `0` | Zoom the time grid out / in, reset |
+| arrows, `H` / `L`, `Enter` | Move the selected day, open it (month) |
+
+| List | |
+| --- | --- |
+| `j` / `k` | Move |
+| `Space` | Select (multi-select) |
+| `x` or `d`, `u` | Dismiss the selected rows, undo |
+| `Enter` | Open the day in Google Calendar |
+
+### The add / edit form
+
+Fields accept quick formats: **Date** `2026-12-08` · `12-08` · `+3` · `tomorrow`;
+**Start** `14:30` · `2:30pm` (blank = all day); **Length** `90` · `45m` · `1h30`
+(days for all-day events); **Until** a date, `10x` for ten times, or blank for forever.
+New events are saved as a draft until they're added (`Ctrl+L` clears it).
+
+## How it works
+
+calibre is a [Tauri 2](https://tauri.app) app: a small Rust core and a TypeScript UI
+(Vite, no framework) rendered by the system's own web view, so the app is under 10 MB
+rather than a bundled browser.
+
+```
+src/                 TypeScript UI
+  main.ts            app state, keyboard, view switching
+  grid.ts month.ts list.ts sidebar.ts    the views
+  form.ts            add / edit / duplicate form
+  google.ts          Google provider: cache, background refresh, optimistic edits
+  demo.ts            offline demo provider (used in a plain browser)
+  dates.ts recurrence.ts jalali.ts       dates, repeat rules, Shamsi calendar
+src-tauri/src/
+  google.rs          OAuth sign-in (loopback + PKCE) and Google Calendar REST calls
+  tasks.rs           Taskwarrior export
+tests/               Vitest suites (Rust tests live next to the code)
+```
+
+The UI talks to calendars through a `CalendarProvider` interface (`src/types.ts`), so other
+backends (CalDAV, Outlook...) can be added beside Google.
+
+## Development
+
+```sh
+npm test               # frontend tests (Vitest)
+npm run build          # type-check and build the UI (the Rust build embeds it)
 cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Click an event (week, day, month or list view; or press `e`, or right-click) to edit it: title, date, time, length, calendar and how often it repeats. Picking another calendar moves the event (a repeating event moves as a whole). For a repeating event you choose whether the change is for just that one or the whole series. New events always start as "Does not repeat" on the calendar you last added to.
+CI runs the same checks on every push, then builds on Linux, macOS and Windows.
+`scripts/build.sh` makes a quick optimized build in `releases/`, stamped with the git hash
+(shown at the bottom of the `Ctrl+/` help).
 
-In the week and day views, click an empty slot to add an event there, or drag to set its length.
-Clicking an empty all-day cell, or dragging across several, adds an all-day event. This leaves your
-saved draft alone.
+In the browser demo, `?view=month` (or `week`, `day`, `list`) and `?theme=light` open a given
+view or theme, which is handy for screenshots.
 
-In the week, day and month views `Tab` / `Shift+Tab` walks a cursor through the events in reading order (day by day, all-day first). With an event selected: `e` edits it, `y` duplicates it (opens the add form filled with a copy of its details), `x` or `Delete` deletes it after asking (for a repeating event: this one or the whole series), and `Esc` clears the selection. The same three are in the right-click menu; `d` always just switches to the day view.
+## Roadmap
 
-`g` goes to a date (`2026-12-08`, `12-08`, `15`, `+30`, `-7`, `tomorrow`). Press `Ctrl+/` in the app for the keyboard shortcuts of the current screen, and `Ctrl+I` for settings: theme (dark, light, system), first day of the week (Saturday, Sunday or Monday), 24-hour clock, Shamsi dates and the sidebar.
+See **[docs/PLAN.md](docs/PLAN.md)**. Next up: reminders and notifications, event details
+(location, description, guests), search, and a queue so changes made offline sync later.
 
-## Stack
+## Contributing
 
-Tauri 2 (Rust shell) + TypeScript UI (Vite, no framework). Google Calendar sync will
-be implemented in the Rust side behind the `CalendarProvider` interface (`src/types.ts`);
-the UI currently runs on `DemoProvider` (`src/demo.ts`).
+Issues and pull requests are welcome. Please run the checks above before opening a PR, and keep
+the keyboard-first feel: every new action should have a key and show up in the `Ctrl+/` help.
 
-## Google sync
+## License
 
-calibre has its own **Sign in with Google** (a browser opens, you approve, done). It needs an OAuth
-client; see [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md) (about five minutes, one time). The sign-in
-is stored in calibre's data folder (`google-token.json`, owner-only) and the app talks to the Google
-Calendar API directly. Without Tauri (for example in a plain browser during development) the app
-shows demo data instead.
-
-Events refresh on their own (every couple of minutes and when the window is focused); `r` fetches
-right away. Calendars and the last events fetched are cached, so the app opens at once and still
-shows them offline. The header says when they were fetched, or why a sync failed.
-
-If Google is blocked on your network, turn your VPN on.
-
-## Views and keys
-
-| View | Key | Notes |
-| --- | --- | --- |
-| Week | `w` (default) | `h`/`l` week, `t` today, `j`/`k` scroll, `J`/`K` bottom/top, `-`/`=` zoom, `0` reset zoom |
-| Day | `d` | `h`/`l` day; `w` or `d` again returns to the week. With an event selected, `d` opens its day |
-| Month | `m` | `h`/`l` month, arrows (or `H`/`L`, `j`/`k`) select a day, `Enter` opens it, event chips with their times ("+N more" when a day is full), Shamsi day numbers, task priority balls, click a day to open it, click an event to edit it |
-| List | `s` | `j`/`k` move, `Space` select, `x`/`d` dismiss, `u` undo, `Enter` open in Google Calendar |
-
-`v` opens the calendar picker: every calendar with its color, and you choose which ones are shown
-(`Space` toggles, `a` shows all). The left sidebar (`b` hides it) has a small month calendar and
-"My calendars" with a checkbox per calendar.
-
-`a` adds an event (with calendar picker, repeat rules and a saved draft), `r` refreshes, and
-`Ctrl+/` shows the shortcuts for the current screen. Pending [Taskwarrior](https://taskwarrior.org)
-tasks (if `task` is installed) show up in the all-day strip, on the grid, and as balls in the month.
+[MIT](LICENSE)
