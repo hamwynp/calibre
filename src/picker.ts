@@ -1,6 +1,6 @@
 import type { Calendar } from "./types";
 import { calBox } from "./sidebar";
-import { $, el } from "./ui";
+import { $, el, keyOf } from "./ui";
 
 export interface PickerDeps {
   calendars: () => Calendar[];
@@ -54,7 +54,7 @@ export function createPicker(deps: PickerDeps): { open: () => void; close: () =>
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey && (e.key === "/" || e.key === "?")) return; // help is handled globally
     const n = deps.calendars().length;
-    switch (e.key) {
+    switch (keyOf(e)) {
       case "Escape": case "v": close(); break;
       case "j": case "ArrowDown": cursor = Math.min(n - 1, cursor + 1); refresh(); break;
       case "k": case "ArrowUp": cursor = Math.max(0, cursor - 1); refresh(); break;

@@ -1,4 +1,4 @@
-import { $, el } from "./ui";
+import { $, el, keyOf } from "./ui";
 import type { Settings } from "./store";
 
 export interface SettingsDeps {
@@ -114,7 +114,7 @@ export function createSettings(deps: SettingsDeps): { toggle: () => void; close:
   });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey && (e.key === "/" || e.key === "?" || e.key === "i")) return; // handled globally
-    switch (e.key) {
+    switch (keyOf(e)) {
       case "Escape": close(); break;
       case "j": case "ArrowDown": cursor = Math.min(options.length - 1, cursor + 1); refresh(); break;
       case "k": case "ArrowUp": cursor = Math.max(0, cursor - 1); refresh(); break;

@@ -1,5 +1,5 @@
 import type { CalEvent, Task } from "./types";
-import { fmtKey, fmtTime, monthShort, startOfDay } from "./dates";
+import { addDays, fmtKey, fmtTime, monthShort, sameDay, startOfDay } from "./dates";
 import { dayBalls, tasksByDay } from "./tasks";
 import { eventKey } from "./store";
 import { $, el } from "./ui";
@@ -16,17 +16,34 @@ export interface ListRow {
   dayKey: string;
 }
 
+/** How many days ahead the list view looks. */
+export const LIST_DAYS = 120;
+
+/** "9am – 10:30am", "All day", "All day · until Dec 8", "Until 11am" (started earlier)... */
+function rowSub(ev: CalEvent, today: Date): string {
+  if (ev.allDay) {
+    const last = addDays(ev.end, -1);
+    if (sameDay(ev.start, last) || last < ev.start) return "All day";
+    return sameDay(last, today) ? "All day · ends today" : `All day · until ${monthShort(last.getMonth())} ${last.getDate()}`;
+  }
+  if (ev.start < today) return ev.end <= addDays(today, 1) ? `Until ${fmtTime(ev.end)}` : "Ongoing";
+  return `${fmtTime(ev.start)} – ${fmtTime(ev.end)}`;
+}
+
 /**
- * Upcoming events (today onward, minus dismissed ones), with a "N tasks due" row for every
- * day that has tasks but no events - the dashboard's calendar list.
+ * Upcoming events (still going on today, or later; minus dismissed ones), with a "N tasks due"
+ * row for every day in the next LIST_DAYS days that has tasks but no events - the dashboard's
+ * calendar list. An event that began before today (a trip, a multi-day exam week) is listed under today.
  */
 export function buildRows(events: CalEvent[], tasks: Task[], dismissed: Set<string>, now: Date, colorOf: (ev: CalEvent) => string, accent: string): ListRow[] {
-  const todayKey = fmtKey(startOfDay(now));
+  const today = startOfDay(now);
+  const todayKey = fmtKey(today);
+  const shownDay = (ev: CalEvent): Date => (ev.start < today ? today : startOfDay(ev.start));
   const evs = events
-    .filter((ev) => fmtKey(ev.start) >= todayKey && !dismissed.has(eventKey(ev)))
-    .sort((a, b) => a.start.getTime() - b.start.getTime());
-  const evDates = new Set(evs.map((e) => fmtKey(e.start)));
-  const maxDate = evs.length ? fmtKey(evs[evs.length - 1]!.start) : "9999-99-99";
+    .filter((ev) => ev.end > today && !dismissed.has(eventKey(ev)))
+    .sort((a, b) => a.start.getTime() - b.start.getTime() || Number(b.allDay) - Number(a.allDay));
+  const evDates = new Set(evs.map((e) => fmtKey(shownDay(e))));
+  const maxDate = fmtKey(addDays(today, LIST_DAYS));
   const byDay = tasksByDay(tasks);
   const taskKeys = [...byDay.keys()].filter((k) => !evDates.has(k) && k >= todayKey && k <= maxDate).sort();
 
@@ -49,13 +66,14 @@ export function buildRows(events: CalEvent[], tasks: Task[], dismissed: Set<stri
   const out: ListRow[] = [];
   let ti = 0;
   for (const ev of evs) {
-    const k = fmtKey(ev.start);
+    const day = shownDay(ev);
+    const k = fmtKey(day);
     while (ti < taskKeys.length && taskKeys[ti]! < k) out.push(taskRow(taskKeys[ti++]!));
     out.push({
       key: eventKey(ev),
-      date: startOfDay(ev.start),
+      date: day,
       title: ev.title,
-      sub: ev.allDay ? "All day" : fmtTime(ev.start),
+      sub: rowSub(ev, today),
       color: colorOf(ev),
       allDay: ev.allDay,
       taskOnly: false,
@@ -80,6 +98,16 @@ export interface ListState {
   onMenu?: (ev: CalEvent, x: number, y: number) => void;
 }
 
+/** "Today", "Tomorrow", or "Monday · Dec 7" above each day's rows. */
+function dayHeading(d: Date, today: Date): HTMLElement {
+  const n = Math.round((d.getTime() - today.getTime()) / 86_400_000);
+  const name = n === 0 ? "Today" : n === 1 ? "Tomorrow" : WEEKDAYS[d.getDay()]!;
+  const h = el("div", "lday" + (n === 0 ? " today" : ""), name);
+  h.append(el("span", "", `${monthShort(d.getMonth())} ${d.getDate()}`));
+  return h;
+}
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
 export function renderList(st: ListState): void {
   const root = $<HTMLDivElement>("listview");
   if (!st.rows.length) {
@@ -88,7 +116,10 @@ export function renderList(st: ListState): void {
   }
   const byDay = tasksByDay(st.tasks);
   let cursorEl: HTMLElement | null = null;
-  const nodes = st.rows.map((r, i) => {
+  const today = startOfDay(st.now);
+  const nodes: HTMLElement[] = [];
+  st.rows.forEach((r, i) => {
+    if (i === 0 || st.rows[i - 1]!.dayKey !== r.dayKey) nodes.push(dayHeading(r.date, today));
     const row = el("div", "lr" + (i === st.cursor ? " cur" : "") + (st.selected.has(r.key) ? " sel" : ""));
     const bar = el("i", "lbar");
     bar.style.background = r.color;
@@ -120,7 +151,7 @@ export function renderList(st: ListState): void {
     });
     if (ev) row.addEventListener("contextmenu", (e) => (e.preventDefault(), st.onClick(i), st.onMenu?.(ev, e.clientX, e.clientY)));
     if (i === st.cursor) cursorEl = row;
-    return row;
+    nodes.push(row);
   });
   root.replaceChildren(...nodes);
   (cursorEl as HTMLElement | null)?.scrollIntoView({ block: "nearest" });

@@ -7,7 +7,7 @@ import { renderSidebar } from "./sidebar";
 import { createPicker } from "./picker";
 import { createSignIn } from "./signin";
 import { monthCells, renderMonth } from "./month";
-import { buildRows, renderList, type ListRow } from "./list";
+import { buildRows, LIST_DAYS, renderList, type ListRow } from "./list";
 import { DemoProvider } from "./demo";
 import { GoogleProvider } from "./google";
 import { inTauri, loadTasks } from "./tasks";
@@ -22,7 +22,7 @@ import { createConfirm } from "./confirm";
 import { createGoto } from "./goto";
 import { clockOf, dragging, lengthOf } from "./dragcreate";
 import { applyTheme } from "./theme";
-import { $ } from "./ui";
+import { $, keyOf } from "./ui";
 
 const provider: CalendarProvider = inTauri() ? new GoogleProvider() : new DemoProvider();
 
@@ -163,7 +163,7 @@ function range(): { from: Date; to: Date } {
     const c = monthCells(anchor, settings.weekStart);
     return { from: c[0]!, to: addDays(c[41]!, 1) };
   }
-  return { from: today(), to: addDays(today(), 120) };
+  return { from: today(), to: addDays(today(), LIST_DAYS + 1) };
 }
 
 /** How far (in the view's own unit) the anchor is from now: shown in the header pill. */
@@ -211,6 +211,8 @@ function render(mode: ScrollMode): void {
   $("monthview").hidden = view !== "month";
   $("listview").hidden = view !== "list";
   $("title").textContent = titleFor();
+  $("navbtns").hidden = view === "list";
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#views .tb")) b.classList.toggle("on", b.dataset.view === view);
   $("subtitle").textContent = settings.shamsi ? subtitleFor() : "";
   const off = offsetLabel();
   const pill = $("weekhint");
@@ -264,12 +266,16 @@ function render(mode: ScrollMode): void {
       now,
       shamsi: settings.shamsi,
       hour24: settings.hour24,
+      viewHeight: scroller.clientHeight,
+      onShowDay: view === "week" ? (d) => setView("day", d) : undefined,
       cursor: kcur,
       onEventMenu: eventMenu,
       onEventOpen: openEvent,
       onCreateTimed: (day, slot) => form.openSlot({ date: day, start: clockOf(slot.start), len: lengthOf(slot.len) }),
       onCreateAllDay: (first, last) => form.openSlot({ date: first, start: "", len: String(Math.round((last.getTime() - first.getTime()) / 86_400_000) + 1) }),
     });
+    // the scroll area may have a scrollbar the header doesn't: keep the columns lined up
+    $("dayhead").style.paddingRight = scroller.offsetWidth - scroller.clientWidth + "px";
     if (mode === "top") scroller.scrollTop = 0;
     else if (mode === "now") scroller.scrollTop = Math.max(0, stripH + hoursOf(now) * hourPx() - scroller.clientHeight / 2);
     else scroller.scrollTop = keepTop;
@@ -493,6 +499,18 @@ const settingsPanel = createSettings({
 
 const goto = createGoto({ viewing: () => anchor, go: pickDate });
 
+// ---------- header buttons (the same as h / t / l, d / w / m / s and a) ----------
+for (const b of document.querySelectorAll<HTMLButtonElement>("#app .top .tb")) {
+  b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the keyboard where it was
+}
+$("nav-prev").addEventListener("click", () => step(-1));
+$("nav-next").addEventListener("click", () => step(1));
+$("nav-today").addEventListener("click", goToday);
+$("add-btn").addEventListener("click", () => form.open());
+for (const b of document.querySelectorAll<HTMLButtonElement>("#views .tb")) {
+  b.addEventListener("click", () => setView(b.dataset.view as View));
+}
+
 // ---------- Tab cursor, edit / duplicate / delete ----------
 const confirm = createConfirm();
 
@@ -603,10 +621,11 @@ const help = createHelp(() => (form.isOpen() ? "form" : picker.isOpen() ? "calen
 document.addEventListener(
   "keydown",
   (e) => {
-    if (e.ctrlKey && (e.key === "i" || e.key === "I")) {
+    const key = keyOf(e);
+    if (e.ctrlKey && (key === "i" || key === "I")) {
       if (form.isOpen() || picker.isOpen() || signin.isOpen() || goto.isOpen()) return;
       settingsPanel.toggle();
-    } else if (e.ctrlKey && (e.key === "/" || e.key === "?")) help.toggle();
+    } else if (e.ctrlKey && (key === "/" || key === "?")) help.toggle();
     else if (help.isOpen() && e.key === "Escape") help.close();
     else return;
     e.preventDefault();
@@ -621,7 +640,8 @@ document.addEventListener("keydown", (e) => {
   if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
   const scrollable = view === "week" || view === "day";
   // WebKitGTK reports Shift+Tab as key "Unidentified" (code "Tab"): go by the physical key
-  const k = e.code === "Tab" || e.key === "ISO_Left_Tab" ? "Tab" : e.key;
+  // and on a non-Latin layout (Persian...) by the key's US letter, so h / l / a... still work
+  const k = e.code === "Tab" || e.key === "ISO_Left_Tab" ? "Tab" : keyOf(e);
   switch (k) {
     case "h": step(-1); break;
     case "l": step(1); break;
@@ -746,6 +766,15 @@ window.addEventListener("online", () => void refreshAll());
 // yet on the first render. Stops as soon as you scroll or press a key yourself.
 let touched = false;
 for (const ev of ["wheel", "keydown", "mousedown"]) document.addEventListener(ev, () => (touched = true), { capture: true, once: true });
+
+// Browser demo only: ?view=month&theme=light opens a given view / theme (for screenshots), unsaved.
+if (!inTauri()) {
+  const q = new URLSearchParams(location.search);
+  const v = q.get("view");
+  if (v === "week" || v === "day" || v === "month" || v === "list") view = v;
+  const th = q.get("theme");
+  if (th === "light" || th === "dark") applyTheme(th);
+}
 
 void (async () => {
   void refreshTasks();

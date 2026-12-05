@@ -1,6 +1,7 @@
 import type { CalEvent, Calendar, CalendarProvider, EditPatch, EditSource, NewEvent, Recurrence } from "./types";
 import { addDays, fmtKey, formLength, pad2, parseDate, parseTime, startOfDay } from "./dates";
 import { REPEAT_OPTIONS } from "./recurrence";
+import { keyOf } from "./ui";
 
 const DRAFT_KEY = "calibre.draft";
 
@@ -112,7 +113,7 @@ class Dropdown {
     });
     box.addEventListener("blur", () => this.close());
     box.addEventListener("keydown", (e) => {
-      const k = e.key;
+      const k = keyOf(e);
       if (this.isOpen()) {
         if (k === "ArrowDown" || k === "j") this.set(this.idx + 1);
         else if (k === "ArrowUp" || k === "k") this.set(this.idx - 1);
@@ -468,12 +469,14 @@ export function initForm(deps: FormDeps): {
   });
 
   overlay.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && (e.key === "?" || e.key === "/")) return; // handled globally (help)
-    if (e.key === "Escape") {
+    if (e.isComposing) return; // Enter confirms an input method's text, not the form
+    const k = keyOf(e);
+    if (e.ctrlKey && (k === "?" || k === "/")) return; // handled globally (help)
+    if (k === "Escape") {
       close();
-    } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+    } else if (e.ctrlKey && k.toLowerCase() === "l") {
       clearForm();
-    } else if (e.key === "Enter") {
+    } else if (k === "Enter") {
       void submit();
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       const order: HTMLElement[] = [];

@@ -1,4 +1,4 @@
-import { el } from "./ui";
+import { el, keyOf } from "./ui";
 
 export interface MenuItem {
   label: string;
@@ -60,10 +60,11 @@ export function showMenu(x: number, y: number, items: MenuItem[]): void {
     (e) => {
       const enabled = buttons.filter((b) => !b.disabled);
       const i = enabled.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === "Escape") closeMenu();
-      else if (e.key === "ArrowDown" || e.key === "j") enabled[(i + 1) % enabled.length]?.focus();
-      else if (e.key === "ArrowUp" || e.key === "k") enabled[(i - 1 + enabled.length) % enabled.length]?.focus();
-      else if (e.key === "Enter") enabled[Math.max(i, 0)]?.click();
+      const k = e.code === "Tab" ? "Tab" : keyOf(e); // WebKitGTK: Shift+Tab is "Unidentified"
+      if (k === "Escape") closeMenu();
+      else if (k === "ArrowDown" || k === "j" || (k === "Tab" && !e.shiftKey)) enabled[(i + 1) % enabled.length]?.focus();
+      else if (k === "ArrowUp" || k === "k" || k === "Tab") enabled[(i - 1 + enabled.length) % enabled.length]?.focus();
+      else if (k === "Enter") enabled[Math.max(i, 0)]?.click();
       else return;
       e.preventDefault();
       e.stopPropagation();

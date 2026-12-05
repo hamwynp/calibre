@@ -1,5 +1,5 @@
 import type { EditScope } from "./types";
-import { $, el } from "./ui";
+import { $, el, keyOf } from "./ui";
 
 /**
  * The "Delete this event?" box. For a repeating event it also asks which part to delete.
@@ -51,11 +51,12 @@ export function createConfirm(): { askDelete: (title: string, recurring: boolean
   });
   overlay.addEventListener("keydown", (e) => {
     if (e.ctrlKey && (e.key === "/" || e.key === "?")) return; // help is handled globally
-    if (e.key === "Escape") finish(null);
+    const k = keyOf(e);
+    if (k === "Escape") finish(null);
     // Enter presses the focused button: on Cancel it must not delete
     else if (e.key === "Enter") finish(document.activeElement === cancel ? null : chosen());
-    else if (recurring && (e.key === "j" || e.key === "ArrowDown")) (idx = 1), renderOpts();
-    else if (recurring && (e.key === "k" || e.key === "ArrowUp")) (idx = 0), renderOpts();
+    else if (recurring && (k === "j" || k === "ArrowDown")) (idx = 1), renderOpts();
+    else if (recurring && (k === "k" || k === "ArrowUp")) (idx = 0), renderOpts();
     else if (e.key === "Tab") {
       // keep focus inside the box: toggle between the two buttons
       (document.activeElement === ok ? cancel : ok).focus();

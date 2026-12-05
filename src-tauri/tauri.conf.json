@@ -10,12 +10,14 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "withGlobalTauri": true,
+    "withGlobalTauri": false,
     "windows": [
       {
         "title": "calibre",
         "width": 1100,
-        "height": 760
+        "height": 760,
+        "minWidth": 640,
+        "minHeight": 460
       }
     ],
     "security": {

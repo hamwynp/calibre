@@ -21,13 +21,21 @@ let zoomIdx = (() => {
   return ZOOM_LEVELS.indexOf(px);
 })();
 
-/** Current px per hour. */
-export const hourPx = (): number => ZOOM_LEVELS[zoomIdx]!;
+/**
+ * px per hour that makes the whole day fill the view: the grid never ends halfway down the window.
+ * Zoom levels below it are drawn at this size.
+ */
+let fitPx = 0;
+/** Current px per hour, as drawn. */
+export const hourPx = (): number => Math.max(ZOOM_LEVELS[zoomIdx]!, fitPx);
 
 /** Zoom one level in (+1) or out (-1); returns false when already at the limit. */
 export function stepZoom(dir: 1 | -1): boolean {
-  const n = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, zoomIdx + dir));
-  if (n === zoomIdx) return false;
+  const shown = hourPx();
+  let n: number;
+  if (dir === 1) n = ZOOM_LEVELS.findIndex((px) => px > shown); // the next level that is actually bigger
+  else n = ZOOM_LEVELS[zoomIdx]! > fitPx ? zoomIdx - 1 : -1; // can't get smaller than the whole day
+  if (n < 0) return false;
   zoomIdx = n;
   try {
     localStorage.setItem(ZOOM_KEY, String(ZOOM_LEVELS[zoomIdx]));
@@ -40,7 +48,7 @@ export function stepZoom(dir: 1 | -1): boolean {
 /** Back to the default zoom; returns false when already there. */
 export function resetZoom(): boolean {
   const n = ZOOM_LEVELS.indexOf(DEFAULT_PX);
-  if (n === zoomIdx) return false;
+  if (n === zoomIdx || hourPx() === Math.max(DEFAULT_PX, fitPx)) return false;
   zoomIdx = n;
   try {
     localStorage.setItem(ZOOM_KEY, String(DEFAULT_PX));
@@ -54,7 +62,9 @@ let lastStripH = 0;
 /** Height (px) of the all-day strip in the last render. */
 export const stripHeight = (): number => lastStripH;
 const STRIP_ROW = 19;
+/** All-day rows before "+N more": the week view keeps the strip short, the day view shows more. */
 const STRIP_MAX = 4;
+const STRIP_MAX_DAY = 10;
 
 export interface GridCtx {
   days: Date[];
@@ -76,6 +86,10 @@ export interface GridCtx {
   onCreateAllDay: (first: Date, last: Date) => void;
   /** 24-hour labels down the side. */
   hour24: boolean;
+  /** Height (px) of the scroll area: the hours stretch to fill it. */
+  viewHeight: number;
+  /** "+N more" was clicked under a day. */
+  onShowDay?: (day: Date) => void;
 }
 
 /**
@@ -87,11 +101,9 @@ export function renderGrid(ctx: GridCtx): number {
   const { days, events, tasks, colorOf, now, shamsi, onEventMenu, onEventOpen, cursor, hour24 } = ctx;
   const dayhead = $<HTMLDivElement>("dayhead");
   const inner = $<HTMLDivElement>("inner");
-  const HOUR = hourPx();
   const cols = String(days.length);
   dayhead.style.setProperty("--cols", cols);
   inner.style.setProperty("--cols", cols);
-  inner.style.setProperty("--hour", HOUR + "px");
 
   dayhead.replaceChildren(el("div"));
   for (const d of days) {
@@ -102,9 +114,13 @@ export function renderGrid(ctx: GridCtx): number {
   }
 
   const strips = days.map((d) => stripItems(events, tasks, d, colorOf));
+  const max = days.length === 1 ? STRIP_MAX_DAY : STRIP_MAX;
   // always at least one row: it is where you click to add an all-day event
-  const rows = Math.min(STRIP_MAX, Math.max(1, ...strips.map((a) => a.length)));
+  const rows = Math.min(max, Math.max(1, ...strips.map((a) => a.length)));
   const stripH = rows * STRIP_ROW + 8;
+  fitPx = Math.floor((ctx.viewHeight - stripH) / 24);
+  const HOUR = hourPx();
+  inner.style.setProperty("--hour", HOUR + "px");
 
   inner.replaceChildren();
   {
@@ -114,8 +130,8 @@ export function renderGrid(ctx: GridCtx): number {
     const cells: HTMLElement[] = [];
     for (const [di, list] of strips.entries()) {
       const cell = el("div", "sc");
-      const over = list.length > STRIP_MAX;
-      let vis = over ? list.slice(0, STRIP_MAX - 1) : list;
+      const over = list.length > max;
+      let vis = over ? list.slice(0, max - 1) : list;
       // the cursor's chip must never hide behind "+N more"
       const sel = over && cursor ? list.find((it) => it.ev && navKey(it.ev, days[di]!) === cursor) : undefined;
       if (sel && !vis.includes(sel)) vis = [...vis.slice(0, -1), sel];
@@ -138,7 +154,15 @@ export function renderGrid(ctx: GridCtx): number {
         }
         cell.append(c);
       }
-      if (over) cell.append(el("div", "more", `+${list.length - (STRIP_MAX - 1)} more`));
+      if (over) {
+        const more = el("div", "more", `+${list.length - (max - 1)} more`);
+        if (ctx.onShowDay) {
+          more.classList.add("link");
+          more.title = "Show the whole day";
+          more.addEventListener("click", () => ctx.onShowDay!(days[di]!));
+        }
+        cell.append(more);
+      }
       strip.append(cell);
       cells.push(cell);
     }
@@ -152,11 +176,21 @@ export function renderGrid(ctx: GridCtx): number {
     const line = el("div", "hl");
     line.style.top = h * HOUR + "px";
     hours.append(line);
+    if (HOUR >= 40) {
+      const half = el("div", "hl half");
+      half.style.top = (h + 0.5) * HOUR + "px";
+      hours.append(half);
+    }
     if (h > 0) {
       const lab = el("div", "hlab", hour24 ? `${String(h).padStart(2, "0")}:00` : `${h % 12 === 0 ? 12 : h % 12}${h < 12 ? "am" : "pm"}`);
       lab.style.top = h * HOUR + "px";
       labels.append(lab);
     }
+  }
+  if (days.some((d) => sameDay(d, now))) {
+    const lab = el("div", "nowlab", fmtTime(now));
+    lab.style.top = hoursOf(now) * HOUR + "px";
+    labels.append(lab);
   }
   hours.prepend(labels);
 
@@ -169,7 +203,11 @@ export function renderGrid(ctx: GridCtx): number {
       b.style.left = `calc(${(it.lane / it.lanes) * 100}% + 2px)`;
       b.style.width = `calc(${100 / it.lanes}% - 4px)`;
       b.style.borderColor = it.color;
-      if (it.kind === "ev") b.style.background = `color-mix(in srgb, ${it.color} 26%, transparent)`;
+      if (it.kind === "ev") {
+        // opaque, so overlapping events and the hour lines don't show through
+        b.style.background = `color-mix(in srgb, ${it.color} 24%, var(--bg))`;
+        b.style.color = `color-mix(in srgb, ${it.color} 28%, var(--text))`;
+      }
       b.title = it.title + (it.sub ? "\n" + it.sub : "");
       if (it.kind === "task") {
         const bar = el("i");

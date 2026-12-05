@@ -37,7 +37,7 @@ export function createGoto(deps: GotoDeps): { open: () => void; isOpen: () => bo
     else if (e.target !== input) e.preventDefault();
   });
   overlay.addEventListener("keydown", (e) => {
-    if (e.ctrlKey && (e.key === "/" || e.key === "?")) return; // help is handled globally
+    if (e.isComposing || (e.ctrlKey && (e.key === "/" || e.key === "?"))) return; // help is handled globally
     if (e.key === "Escape") close();
     else if (e.key === "Enter") submit();
     else if (e.key !== "Tab") return;
