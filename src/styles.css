@@ -319,3 +319,35 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* event details card */
+.pop { position: fixed; z-index: 25; width: 340px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow-y: auto; padding: 14px 16px 12px; background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--ev); border-radius: 14px; box-shadow: 0 18px 50px var(--shadow); display: flex; flex-direction: column; gap: 7px; animation: pop 0.12s ease-out; user-select: text; }
+.dt-head { display: flex; align-items: flex-start; gap: 9px; }
+.dt-swatch { flex: none; width: 12px; height: 12px; margin-top: 4px; border-radius: 4px; background: var(--ev); }
+.dt-head h3 { margin: 0; font-size: 15px; line-height: 1.3; word-break: break-word; }
+.dt-row { display: flex; gap: 9px; font-size: 12px; color: var(--text); }
+.dt-row a { color: var(--accent); text-decoration: none; }
+.dt-row a:hover { text-decoration: underline; }
+.dt-ic { flex: none; width: 12px; text-align: center; color: var(--sub); }
+.dt-cal .dt-ic { color: var(--ev); }
+.dt-join { display: flex; align-items: center; gap: 9px; margin: 2px 0; }
+.dt-join small { color: var(--sub); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-notes { font-size: 12px; color: var(--sub); white-space: pre-wrap; max-height: 140px; overflow-y: auto; padding: 7px 9px; background: var(--card); border-radius: 8px; }
+.dt-guests { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.dt-sum { color: var(--sub); font-size: 11px; }
+.dt-guest { display: flex; align-items: center; gap: 8px; }
+.dt-guest i { width: 15px; height: 15px; flex: none; display: grid; place-items: center; border-radius: 50%; font-style: normal; font-size: 9px; font-weight: 700; background: var(--card); color: var(--sub); }
+.dt-guest.r-accepted i { background: color-mix(in srgb, var(--prio-l) 25%, transparent); color: var(--prio-l); }
+.dt-guest.r-declined i { background: color-mix(in srgb, var(--red) 25%, transparent); color: var(--red); }
+.dt-guest.r-tentative i { background: color-mix(in srgb, var(--prio-m) 25%, transparent); color: var(--prio-m); }
+.dt-guest small { color: var(--sub); font-size: 10px; }
+.dt-rsvp, .dt-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dt-rsvp > span { font-size: 12px; color: var(--sub); margin-right: 4px; }
+.dt-foot { margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--border); }
+.pb { height: 28px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.pb:hover { background: color-mix(in srgb, var(--text) 6%, var(--card)); }
+.pb kbd { font-size: 9.5px; padding: 2px 4px; opacity: 0.55; }
+.pb.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.pb.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--card)); font-weight: 600; }
+.pb.danger:hover { border-color: var(--red); color: var(--red); }
+.pb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

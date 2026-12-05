@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FRESH_MS, GoogleProvider, type KeyValueStore } from "../src/google";
+import { FRESH_MS, FULL_MS, GoogleProvider, type KeyValueStore } from "../src/google";
 import type { CalEvent, EditPatch, EditSource } from "../src/types";
 
 const FROM = new Date(2026, 10, 30);
@@ -28,6 +28,7 @@ function setup(storage = memory()) {
     google_update: () => null,
     google_delete: () => null,
     google_move: () => null,
+    google_rsvp: () => null,
     google_sign_out: () => null,
   };
   const clock = { now: 1_000_000 };
@@ -103,14 +104,27 @@ describe("fetching", () => {
     expect(ids(await s.provider.listEvents(FROM, TO, true))).toEqual(["3"]);
   });
 
-  it("refreshes events and calendars once they are old", async () => {
+  it("refreshes events and calendars once they are old, asking only for what changed", async () => {
     const s = setup();
     await s.provider.listEvents(FROM, TO);
     s.clock.now += FRESH_MS;
-    s.server.events = [dto("3")];
+    // what Google answers to updatedMin: the new event, and "1" deleted
+    s.server.events = [dto("3"), { id: "1", calendarId: "a", cancelled: true } as never];
     await s.provider.listEvents(FROM, TO);
     await settle();
     expect(s.sent("google_calendars")).toHaveLength(2);
+    expect(s.sent("google_events")[1]!.updatedMin).toBe(new Date(1_000_000 - 5 * 60_000).toISOString());
+    expect(ids(await s.provider.listEvents(FROM, TO))).toEqual(["2", "3"]);
+  });
+
+  it("does a full fetch again after a while", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.clock.now += FULL_MS;
+    s.server.events = [dto("3")];
+    await s.provider.listEvents(FROM, TO);
+    await settle();
+    expect(s.sent("google_events")[1]!.updatedMin).toBeUndefined();
     expect(ids(await s.provider.listEvents(FROM, TO))).toEqual(["3"]);
   });
 
@@ -232,5 +246,114 @@ describe("deleting", () => {
     s.on.google_events = offline;
     await s.provider.deleteEvent(events.find((e) => e.eventId === "1")!, "one");
     expect(ids(s.provider.peekEvents(FROM, TO).events)).toEqual(["2"]);
+  });
+});
+
+const noNet: Handler = () => {
+  throw "OFFLINE: Can't reach Google";
+};
+
+describe("changes made offline", () => {
+  const event = { title: "Lab", calendarId: "a", start: new Date(2026, 11, 1, 9), end: new Date(2026, 11, 1, 10), allDay: false, location: "Room 2" };
+
+  it("keeps a new event, shows it, and creates it once Google is back", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_create = noNet;
+    const local = await s.provider.createEvent(event);
+    expect(local.pending).toBe(true);
+    expect(s.provider.pendingCount()).toBe(1);
+    expect(s.provider.peekEvents(FROM, TO).events.map((e) => e.title)).toContain("Lab");
+
+    s.on.google_create = ({ args }) => dto(args.id, args.calendarId, args.title);
+    s.server.events = [dto("1"), dto("2", "b"), dto(local.eventId!, "a", "Lab")];
+    await s.provider.listEvents(FROM, TO, true);
+    const sent = s.sent("google_create");
+    expect(sent.at(-1)!.args).toMatchObject({ id: local.eventId, title: "Lab", location: "Room 2" });
+    expect(s.provider.pendingCount()).toBe(0);
+    expect(ids(s.provider.peekEvents(FROM, TO).events)).toEqual(["1", "2", local.eventId].sort());
+  });
+
+  it("survives a restart", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_delete = noNet;
+    await s.provider.deleteEvent(s.provider.peekEvents(FROM, TO).events.find((e) => e.eventId === "1")!, "one");
+    const again = setup(s.storage);
+    expect(again.provider.pendingCount()).toBe(1);
+    expect(ids(again.provider.peekEvents(FROM, TO).events)).toEqual(["2"]);
+    await again.provider.listEvents(FROM, TO, true);
+    expect(again.sent("google_delete")).toEqual([{ calendarId: "a", eventId: "1" }]);
+  });
+
+  it("sends changes in order, and an edit of an unsent event changes what is created", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_create = s.on.google_update = noNet;
+    const local = await s.provider.createEvent(event);
+    const src = await s.provider.loadForEdit(local);
+    await s.provider.updateEvent(local, src, { title: "Lab 2", calendarId: "a", start: event.start, end: event.end, allDay: false, timesChanged: false, recurrence: "keep" }, "one");
+    expect(s.provider.pendingCount()).toBe(1);
+    expect(s.provider.peekEvents(FROM, TO).events.filter((e) => e.pending).map((e) => e.title)).toEqual(["Lab 2"]);
+    s.on.google_create = ({ args }) => dto(args.id, args.calendarId, args.title);
+    await s.provider.flush();
+    expect(s.sent("google_create").at(-1)!.args.title).toBe("Lab 2");
+    expect(s.sent("google_update")).toHaveLength(0);
+  });
+
+  it("deleting an unsent event just forgets it", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_create = noNet;
+    const local = await s.provider.createEvent(event);
+    await s.provider.deleteEvent(local, "one");
+    expect(s.provider.pendingCount()).toBe(0);
+    expect(s.sent("google_delete")).toHaveLength(0);
+    expect(ids(s.provider.peekEvents(FROM, TO).events)).toEqual(["1", "2"]);
+  });
+
+  it("drops a queued change Google refuses, and says so once", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_rsvp = noNet;
+    const ev = s.provider.peekEvents(FROM, TO).events.find((e) => e.eventId === "1")!;
+    await s.provider.respond(ev, "accepted");
+    expect(s.provider.peekEvents(FROM, TO).events.find((e) => e.eventId === "1")!.myResponse).toBe("accepted");
+    s.on.google_rsvp = () => {
+      throw "You are not a guest of this event";
+    };
+    await s.provider.flush();
+    expect(s.provider.pendingCount()).toBe(0);
+    expect(s.provider.takeNotices()).toEqual(['Couldn\'t save "1": You are not a guest of this event']);
+    expect(s.provider.takeNotices()).toEqual([]);
+  });
+
+  it("edits offline from what is cached", async () => {
+    const s = setup();
+    await s.provider.listEvents(FROM, TO);
+    s.on.google_event_detail = noNet;
+    const ev = s.provider.peekEvents(FROM, TO).events.find((e) => e.eventId === "1")!;
+    expect(await s.provider.loadForEdit(ev)).toEqual({ one: { start: ev.start, end: ev.end, allDay: false } });
+  });
+
+  it("shows other errors as they are, without queueing", async () => {
+    const s = setup();
+    s.on.google_delete = () => {
+      throw "Google didn't allow that";
+    };
+    await expect(s.provider.deleteEvent({ id: "a:1", eventId: "1", calendarId: "a", title: "x", start: FROM, end: TO, allDay: false }, "one")).rejects.toBe("Google didn't allow that");
+    expect(s.provider.pendingCount()).toBe(0);
+  });
+});
+
+describe("details", () => {
+  it("sends location, notes, color, free/busy and reminders, and reads them back", async () => {
+    const s = setup();
+    await s.provider.createEvent({ title: "T", calendarId: "a", start: FROM, end: TO, allDay: true, location: "Here", description: "Notes", colorId: "5", transparent: true, reminders: [10] });
+    expect(s.sent("google_create")[0]!.args).toMatchObject({ location: "Here", description: "Notes", colorId: "5", transparent: true, reminders: [10] });
+    const start = new Date("2026-12-01T09:00:00Z");
+    const ev: CalEvent = { id: "a:1", eventId: "1", calendarId: "a", title: "1", start, end: start, allDay: false };
+    await s.provider.updateEvent(ev, { one: { start, end: start, allDay: false } }, { title: "1", calendarId: "a", start, end: start, allDay: false, timesChanged: false, recurrence: "keep", extras: { reminders: null, colorId: null } }, "one");
+    expect(s.sent("google_update")[0]!.args).toMatchObject({ title: null, times: null, useDefaultReminders: true, colorId: "" });
   });
 });

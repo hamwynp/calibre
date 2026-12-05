@@ -20,6 +20,8 @@ pub fn run() {
             google::google_update,
             google::google_move,
             google::google_delete,
+            google::google_rsvp,
+            google::google_search,
             tasks::tasks_pending
         ])
         .run(tauri::generate_context!())

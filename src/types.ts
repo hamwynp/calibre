@@ -4,6 +4,30 @@ export interface Calendar {
   color: string;
   /** false for read-only calendars (holidays, subscribed...). */
   writable: boolean;
+  /** Minutes before the start of the calendar's default reminders. */
+  defaultReminders?: number[];
+}
+
+export type Response = "accepted" | "declined" | "tentative" | "needsAction";
+
+export interface Attendee {
+  email: string;
+  name?: string | null;
+  response: Response;
+  self: boolean;
+  organizer: boolean;
+}
+
+/** What an event has besides its times; also what the form can set. */
+export interface EventExtras {
+  location?: string | null;
+  description?: string | null;
+  /** Google event color "1".."11"; empty / missing = the calendar's color. */
+  colorId?: string | null;
+  /** Shown as free (doesn't block time). */
+  transparent?: boolean;
+  /** Popup reminders, minutes before; null / missing = the calendar's defaults. */
+  reminders?: number[] | null;
 }
 
 export type Freq = "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
@@ -32,9 +56,23 @@ export interface CalEvent {
   eventId?: string;
   /** For an occurrence of a repeating event: the id of the whole series (when the provider knows it). */
   seriesId?: string;
+  location?: string | null;
+  description?: string | null;
+  meetUrl?: string | null;
+  htmlLink?: string | null;
+  colorId?: string | null;
+  transparent?: boolean;
+  reminders?: number[] | null;
+  attendees?: Attendee[];
+  /** Your answer when you are a guest. */
+  myResponse?: Response | null;
+  /** You organize it (or it has no other organizer). */
+  organizerSelf?: boolean;
+  /** Not yet saved to the provider (made offline). */
+  pending?: boolean;
 }
 
-export interface NewEvent {
+export interface NewEvent extends EventExtras {
   title: string;
   calendarId: string;
   start: Date;
@@ -82,6 +120,8 @@ export interface EditPatch {
   timesChanged: boolean;
   /** "keep" leaves the repeat rule alone; otherwise it is replaced (null = stop repeating). */
   recurrence: "keep" | { rec: Recurrence | null };
+  /** Only the details that changed (a missing key is left alone). */
+  extras?: EventExtras;
 }
 
 export type Priority = "H" | "M" | "L" | "";
@@ -122,6 +162,14 @@ export interface CalendarProvider {
   deleteEvent(ev: CalEvent, scope: EditScope): Promise<void>;
   /** Change an event; scope "one" = just this occurrence, "all" = the whole series. */
   updateEvent(ev: CalEvent, src: EditSource, patch: EditPatch, scope: EditScope): Promise<void>;
+  /** Answer an invitation (this event / occurrence). */
+  respond?(ev: CalEvent, response: Exclude<Response, "needsAction">): Promise<void>;
+  /** Search events beyond what is cached. */
+  search?(query: string): Promise<CalEvent[]>;
+  /** Everything cached (for local search and reminders). */
+  cachedEvents?(): CalEvent[];
+  /** Changes waiting to be sent (made offline). */
+  pendingCount?(): number;
   /** Register a callback for when fresher data arrived in the background. */
   onUpdate?(cb: () => void): void;
   /** Present for providers that need a sign-in (Google). */

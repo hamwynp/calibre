@@ -23,6 +23,8 @@ import { createGoto } from "./goto";
 import { clockOf, dragging, lengthOf } from "./dragcreate";
 import { applyTheme } from "./theme";
 import { $, keyOf } from "./ui";
+import { eventColor } from "./colors";
+import { closeDetails, detailsOpen, showDetails } from "./details";
 
 const provider: CalendarProvider = inTauri() ? new GoogleProvider() : new DemoProvider();
 
@@ -61,7 +63,7 @@ let miniMonth = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
 let lastAnchorMonth = `${anchor.getFullYear()}-${anchor.getMonth()}`;
 
 const scroller = $<HTMLDivElement>("scroll");
-const colorOf = (ev: CalEvent): string => calendars.find((c) => c.id === ev.calendarId)?.color ?? "#8b93a7";
+const colorOf = (ev: CalEvent): string => eventColor(ev, calendars);
 const today = (): Date => startOfDay(new Date());
 
 // ---------- errors / sign-in ----------
@@ -201,6 +203,7 @@ function titleFor(): string {
 type ScrollMode = "keep" | "top" | "now";
 
 function render(mode: ScrollMode): void {
+  if (mode !== "keep") closeDetails();
   renderStatus();
   if (dragging()) return; // redrawing would cut off the drag
   const now = new Date();
@@ -284,7 +287,7 @@ function render(mode: ScrollMode): void {
   } else {
     rows = buildRows(shown, tasks, dismissed, now, colorOf, "var(--accent)");
     cursor = Math.max(0, Math.min(cursor, rows.length - 1));
-    renderList({ rows, cursor, selected, tasks, now, onClick: (i) => ((cursor = i), render("keep")), onOpen: (ev) => void startEdit(ev), onMenu: eventMenu });
+    renderList({ rows, cursor, selected, tasks, now, onClick: (i) => ((cursor = i), render("keep")), onOpen: (ev) => details(ev, document.querySelector(".lr.cur")), onMenu: eventMenu });
   }
 }
 
@@ -570,11 +573,40 @@ async function startDuplicate(ev: CalEvent): Promise<void> {
   await openWith(ev, form.openDuplicate);
 }
 
-/** A left-click on an event: put the cursor on it and open it. */
+/** Where the last click landed: the details card opens next to it. */
+let lastClicked: Element | null = null;
+document.addEventListener("mousedown", (e) => (lastClicked = e.target as Element), true);
+
+/** The details card for an event, next to `anchor` (or the selected event). */
+function details(ev: CalEvent, anchor?: Element | null): void {
+  const at = (anchor ?? document.querySelector(".kcur, .lr.cur"))?.getBoundingClientRect() ?? null;
+  showDetails(ev, calendarOf(ev), colorOf(ev), at, {
+    edit: (e) => void startEdit(e),
+    duplicate: (e) => void startDuplicate(e),
+    remove: (e) => void startDelete(e),
+    respond: (e, answer) => {
+      if (!provider.respond) return;
+      busy = "Saving…";
+      renderStatus();
+      provider.respond(e, answer).then(
+        () => void load("keep"),
+        showError,
+      ).finally(() => {
+        busy = "";
+        renderStatus();
+      });
+    },
+    open: (url) => (inTauri() ? void openUrl(url) : void window.open(url, "_blank")),
+  });
+}
+
+/** A left-click on an event: put the cursor on it and show its details. */
 function openEvent(ev: CalEvent, day: Date): void {
   kcur = navKey(ev, startOfDay(day));
+  const target = lastClicked?.closest(".ev, .chip, .mev") ?? null;
   render("keep");
-  void startEdit(ev);
+  // the click's element was redrawn: find the new one at the same place
+  details(ev, document.querySelector(".kcur") ?? target);
 }
 
 /** d: ask first; for a repeating event also whether it is this one or the whole series. */
@@ -613,7 +645,7 @@ function eventMenu(ev: CalEvent, x: number, y: number): void {
 }
 
 /** A dialog or menu has the keyboard. */
-const modalOpen = (): boolean => form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || goto.isOpen() || confirm.isOpen() || menuOpen();
+const modalOpen = (): boolean => detailsOpen() || form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || goto.isOpen() || confirm.isOpen() || menuOpen();
 
 const help = createHelp(() => (form.isOpen() ? "form" : picker.isOpen() ? "calendars" : view));
 
@@ -665,7 +697,14 @@ document.addEventListener("keydown", (e) => {
     case "=": case "+": zoom(1); break;
     case "J": if (scrollable) scroller.scrollTop = scroller.scrollHeight; break;
     case "K": if (scrollable) scroller.scrollTop = 0; break;
-    case " ": if (view === "list") toggleSelect(); break;
+    case " ": {
+      if (view === "list") toggleSelect();
+      else {
+        const ev = cursorEvent();
+        if (ev) details(ev);
+      }
+      break;
+    }
     case "x": {
       // list view: hide the row; week / day / month: delete the selected event (asks first)
       if (view === "list") dismissSelectionOrCursor();
@@ -689,6 +728,7 @@ document.addEventListener("keydown", (e) => {
     case "Tab": if (view === "list") return; moveCursor(e.shiftKey || e.key === "ISO_Left_Tab" ? -1 : 1); break;
     case "Escape": if (!kcur) return; kcur = null; render("keep"); break;
     case "e": { const ev = cursorEvent(); if (ev) void startEdit(ev); break; }
+    case "o": { const ev = cursorEvent(); if (ev) details(ev); break; }
     case "y": { const ev = cursorEvent(); if (ev) void startDuplicate(ev); break; }
     case "Delete": { const ev = cursorEvent(); if (ev) void startDelete(ev); break; }
     case "d": {

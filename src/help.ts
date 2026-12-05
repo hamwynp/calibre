@@ -9,6 +9,7 @@ interface Section {
 /** The Tab cursor keys (week, day, month). */
 const EVENT_KEYS: Row[] = [
   ["Tab · Shift+Tab", "Select next / previous event"],
+  ["Space · o", "Details of the selected event"],
   ["e · Enter", "Edit the selected event"],
   ["y", "Duplicate it (opens the add form, filled in)"],
   ["x · Delete", "Delete it (asks first)"],
@@ -20,7 +21,7 @@ const COMMON: Row[] = [
   ["b", "Show / hide the sidebar"],
   ["a", "Add an event"],
   ["g", "Go to a date"],
-  ["Click", "Open an event"],
+  ["Click", "An event's details (join, answer, edit...)"],
   ["Right-click", "Edit / Duplicate / Delete an event"],
   ["Ctrl+I", "Settings (theme, week start, clock, Shamsi, sidebar)"],
   ["r", "Refresh from Google"],

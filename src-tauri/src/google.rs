@@ -82,11 +82,14 @@ fn default_token_uri() -> String {
     "https://oauth2.googleapis.com/token".into()
 }
 
+/// Prefix on errors that mean "Google could not be reached": the change can wait in the offline queue.
+const OFFLINE: &str = "OFFLINE: ";
+
 fn friendly(e: reqwest::Error) -> String {
     if e.is_timeout() {
-        "Google took too long to answer - check your internet connection".into()
+        format!("{OFFLINE}Google took too long to answer - check your internet connection")
     } else if e.is_connect() || e.is_request() {
-        "Can't reach Google - check your internet connection".into()
+        format!("{OFFLINE}Can't reach Google - check your internet connection")
     } else {
         e.to_string()
     }
@@ -305,6 +308,31 @@ pub struct CalendarDto {
     color: String,
     writable: bool,
     primary: bool,
+    /// Minutes before the start of the calendar's default popup reminders.
+    default_reminders: Vec<u32>,
+}
+
+/// Minutes of the popup reminders in a list like `[{ "method": "popup", "minutes": 10 }]`.
+fn popup_minutes(list: &Value) -> Vec<u32> {
+    let mut out: Vec<u32> = list
+        .as_array()
+        .map(|a| a.iter().filter(|r| r["method"] == "popup").filter_map(|r| r["minutes"].as_u64()).map(|m| m as u32).collect())
+        .unwrap_or_default();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AttendeeDto {
+    email: String,
+    name: Option<String>,
+    /// accepted, declined, tentative or needsAction
+    response: String,
+    #[serde(rename = "self")]
+    is_self: bool,
+    organizer: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -320,6 +348,25 @@ pub struct EventDto {
     recurring: bool,
     /// For an occurrence of a repeating event: the id of the whole series.
     recurring_event_id: Option<String>,
+    /// Set (with only the id) for an event deleted since an incremental fetch's `updatedMin`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    cancelled: bool,
+    location: Option<String>,
+    description: Option<String>,
+    /// A video call link (Google Meet or another conference).
+    meet_url: Option<String>,
+    html_link: Option<String>,
+    /// Google's event color ("1".."11"); None = the calendar's color.
+    color_id: Option<String>,
+    /// "Show as free".
+    transparent: bool,
+    /// Popup reminders (minutes before); None = the calendar's defaults.
+    reminders: Option<Vec<u32>>,
+    attendees: Vec<AttendeeDto>,
+    /// Your own answer to the invitation, when you are a guest.
+    my_response: Option<String>,
+    /// Whether you organize the event (only the organizer can change guests' details).
+    organizer_self: bool,
 }
 
 #[tauri::command]
@@ -337,15 +384,72 @@ pub async fn google_calendars(app: AppHandle, st: State<'_, GoogleState>) -> Res
             color: c["backgroundColor"].as_str().unwrap_or("#8b93a7").to_string(),
             writable: role == "owner" || role == "writer",
             primary: c["primary"] == true,
+            default_reminders: popup_minutes(&c["defaultReminders"]),
         });
     }
     Ok(out)
+}
+
+fn meet_url(e: &Value) -> Option<String> {
+    if let Some(l) = e["hangoutLink"].as_str() {
+        return Some(l.to_string());
+    }
+    e["conferenceData"]["entryPoints"]
+        .as_array()?
+        .iter()
+        .find(|p| p["entryPointType"] == "video")
+        .and_then(|p| p["uri"].as_str())
+        .map(str::to_string)
+}
+
+fn attendees_of(e: &Value) -> Vec<AttendeeDto> {
+    e["attendees"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|p| p["resource"] != true)
+                .map(|p| AttendeeDto {
+                    email: p["email"].as_str().unwrap_or_default().to_string(),
+                    name: p["displayName"].as_str().map(str::to_string),
+                    response: p["responseStatus"].as_str().unwrap_or("needsAction").to_string(),
+                    is_self: p["self"] == true,
+                    organizer: p["organizer"] == true,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn cancelled_event(id: &str, calendar_id: &str) -> EventDto {
+    EventDto {
+        id: id.to_string(),
+        title: String::new(),
+        calendar_id: calendar_id.to_string(),
+        start: String::new(),
+        end: String::new(),
+        all_day: false,
+        recurring: false,
+        recurring_event_id: None,
+        cancelled: true,
+        location: None,
+        description: None,
+        meet_url: None,
+        html_link: None,
+        color_id: None,
+        transparent: false,
+        reminders: None,
+        attendees: vec![],
+        my_response: None,
+        organizer_self: false,
+    }
 }
 
 fn map_event(e: &Value, calendar_id: &str) -> Option<EventDto> {
     if e["status"] == "cancelled" {
         return None;
     }
+    let text = |k: &str| e[k].as_str().filter(|s| !s.trim().is_empty()).map(str::to_string);
+    let attendees = attendees_of(e);
     let (start, all_day) = match e["start"]["dateTime"].as_str() {
         Some(s) => (s.to_string(), false),
         None => (e["start"]["date"].as_str()?.to_string(), true),
@@ -360,6 +464,17 @@ fn map_event(e: &Value, calendar_id: &str) -> Option<EventDto> {
         all_day,
         recurring: e.get("recurringEventId").is_some(),
         recurring_event_id: e["recurringEventId"].as_str().map(str::to_string),
+        cancelled: false,
+        location: text("location"),
+        description: text("description"),
+        meet_url: meet_url(e),
+        html_link: text("htmlLink"),
+        color_id: text("colorId"),
+        transparent: e["transparency"] == "transparent",
+        reminders: if e["reminders"]["useDefault"] == false { Some(popup_minutes(&e["reminders"]["overrides"])) } else { None },
+        my_response: attendees.iter().find(|a| a.is_self).map(|a| a.response.clone()),
+        organizer_self: e["organizer"]["self"] == true || e["organizer"].is_null(),
+        attendees,
     })
 }
 
@@ -379,16 +494,27 @@ async fn calendar_events(
     calendar_id: &str,
     time_min: &str,
     time_max: &str,
+    updated_min: Option<&str>,
 ) -> Result<Vec<EventDto>, String> {
-    let query = [
+    let mut query = vec![
         ("timeMin", time_min),
         ("timeMax", time_max),
         ("singleEvents", "true"),
         ("orderBy", "startTime"),
         ("maxResults", "2500"),
     ];
+    // incremental: only what changed since then, deletions included
+    if let Some(u) = updated_min {
+        query.extend([("updatedMin", u), ("showDeleted", "true")]);
+    }
     let items = list_all(app, st, events_url(calendar_id)?, &query).await?;
-    Ok(items.iter().filter_map(|e| map_event(e, calendar_id)).collect())
+    Ok(items
+        .iter()
+        .filter_map(|e| match (e["status"] == "cancelled", e["id"].as_str()) {
+            (true, Some(id)) if updated_min.is_some() => Some(cancelled_event(id, calendar_id)),
+            _ => map_event(e, calendar_id),
+        })
+        .collect())
 }
 
 #[derive(Serialize)]
@@ -427,10 +553,11 @@ pub async fn google_events(
     time_min: String,
     time_max: String,
     calendar_ids: Vec<String>,
+    updated_min: Option<String>,
 ) -> Result<EventsDto, String> {
     // fail once, up front, when offline or signed out
     access_token(&app, &st).await?;
-    let results = join_all(calendar_ids.iter().map(|id| calendar_events(&app, &st, id, &time_min, &time_max))).await;
+    let results = join_all(calendar_ids.iter().map(|id| calendar_events(&app, &st, id, &time_min, &time_max, updated_min.as_deref()))).await;
     collect_events(&calendar_ids, results)
 }
 
@@ -448,6 +575,45 @@ pub struct NewEventArgs {
     time_zone: String,
     /// e.g. `RRULE:FREQ=WEEKLY;COUNT=10`
     recurrence: Option<String>,
+    #[serde(flatten)]
+    extra: Extras,
+}
+
+/// Details beyond the times, shared by create and update. `None` leaves a field alone (update)
+/// or unset (create); an empty string / list clears it.
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Extras {
+    location: Option<String>,
+    description: Option<String>,
+    /// "1".."11", or "" for the calendar's color.
+    color_id: Option<String>,
+    /// true = show as free.
+    transparent: Option<bool>,
+    /// Popup reminders in minutes; `use_default_reminders` wins when true.
+    reminders: Option<Vec<u32>>,
+    use_default_reminders: Option<bool>,
+}
+
+fn apply_extras(body: &mut Value, x: &Extras) {
+    if let Some(v) = &x.location {
+        body["location"] = json!(v);
+    }
+    if let Some(v) = &x.description {
+        body["description"] = json!(v);
+    }
+    if let Some(v) = &x.color_id {
+        body["colorId"] = if v.is_empty() { Value::Null } else { json!(v) };
+    }
+    if let Some(v) = x.transparent {
+        body["transparency"] = json!(if v { "transparent" } else { "opaque" });
+    }
+    if x.use_default_reminders == Some(true) {
+        body["reminders"] = json!({ "useDefault": true });
+    } else if let Some(r) = &x.reminders {
+        let overrides: Vec<Value> = r.iter().map(|m| json!({ "method": "popup", "minutes": m })).collect();
+        body["reminders"] = json!({ "useDefault": false, "overrides": overrides });
+    }
 }
 
 fn create_body(args: &NewEventArgs) -> Value {
@@ -464,6 +630,7 @@ fn create_body(args: &NewEventArgs) -> Value {
     if let Some(r) = args.recurrence.as_deref().filter(|r| !r.is_empty()) {
         body["recurrence"] = json!([r]);
     }
+    apply_extras(&mut body, &args.extra);
     body
 }
 
@@ -586,6 +753,8 @@ pub struct UpdateEventArgs {
     set_recurrence: bool,
     /// New rule, e.g. `RRULE:FREQ=WEEKLY`; empty/None with `set_recurrence` stops it repeating.
     recurrence: Option<String>,
+    #[serde(flatten, default)]
+    extra: Extras,
 }
 
 /// The PATCH body: only the fields being changed.
@@ -612,6 +781,7 @@ fn update_body(args: &UpdateEventArgs) -> Value {
             None => Value::Null,
         };
     }
+    apply_extras(&mut body, &args.extra);
     body
 }
 
@@ -629,6 +799,58 @@ pub async fn google_move(app: AppHandle, st: State<'_, GoogleState>, calendar_id
     url.path_segments_mut().map_err(|_| "bad url".to_string())?.push("move");
     send(&app, &st, st.client.post(url).query(&[("destination", destination.as_str())])).await?;
     Ok(())
+}
+
+/// Answer an invitation: "accepted", "declined" or "tentative". Google needs the whole guest list
+/// back, so the event is read first and only your own answer is changed.
+#[tauri::command]
+pub async fn google_rsvp(app: AppHandle, st: State<'_, GoogleState>, calendar_id: String, event_id: String, response: String) -> Result<(), String> {
+    if !matches!(response.as_str(), "accepted" | "declined" | "tentative") {
+        return Err("unknown answer".into());
+    }
+    let e = fetch_event(&app, &st, &calendar_id, &event_id).await?;
+    let mut attendees = e["attendees"].as_array().cloned().unwrap_or_default();
+    let me = attendees.iter_mut().find(|a| a["self"] == true).ok_or("You are not a guest of this event")?;
+    me["responseStatus"] = json!(response);
+    let url = event_url(&calendar_id, &event_id)?;
+    send(&app, &st, st.client.patch(url).json(&json!({ "attendees": attendees }))).await?;
+    Ok(())
+}
+
+/// Search events (title, description, location, guests) in the given calendars, from a year ago
+/// to two years ahead; at most 50 per calendar.
+#[tauri::command]
+pub async fn google_search(app: AppHandle, st: State<'_, GoogleState>, query: String, time_min: String, time_max: String, calendar_ids: Vec<String>) -> Result<Vec<EventDto>, String> {
+    access_token(&app, &st).await?;
+    let one = |id: String| {
+        let (app, st, query, time_min, time_max) = (&app, &st, &query, &time_min, &time_max);
+        async move {
+            let q = [
+                ("q", query.as_str()),
+                ("timeMin", time_min.as_str()),
+                ("timeMax", time_max.as_str()),
+                ("singleEvents", "true"),
+                ("orderBy", "startTime"),
+                ("maxResults", "50"),
+            ];
+            let resp = send(app, st, st.client.get(events_url(&id)?).query(&q)).await?;
+            let body = read_json(resp).await?;
+            Ok::<_, String>(body["items"].as_array().map(|a| a.iter().filter_map(|e| map_event(e, &id)).collect::<Vec<_>>()).unwrap_or_default())
+        }
+    };
+    let results = join_all(calendar_ids.into_iter().map(one)).await;
+    let mut out = vec![];
+    let mut first_err = None;
+    for r in results {
+        match r {
+            Ok(mut v) => out.append(&mut v),
+            Err(e) => first_err = first_err.or(Some(e)),
+        }
+    }
+    match first_err {
+        Some(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
 }
 
 /// Delete an event, or a whole series when given the series id. Already gone (410) counts as done.
@@ -910,6 +1132,7 @@ mod tests {
             times,
             set_recurrence,
             recurrence: None,
+            extra: Extras::default(),
         })
     }
 
@@ -932,6 +1155,44 @@ mod tests {
         assert_eq!(body["end"]["timeZone"], "Asia/Tehran");
         assert!(body.get("summary").is_none());
         assert!(body["recurrence"].is_null() && body.get("recurrence").is_some());
+    }
+
+    #[test]
+    fn reads_details_reminders_and_your_answer() {
+        let e = map_event(
+            &json!({
+                "id": "x", "summary": "Sync", "location": "Room 4", "description": "  ",
+                "start": { "dateTime": "2026-01-01T09:00:00Z" }, "end": { "dateTime": "2026-01-01T10:00:00Z" },
+                "conferenceData": { "entryPoints": [{ "entryPointType": "phone", "uri": "tel:1" }, { "entryPointType": "video", "uri": "https://meet.example/abc" }] },
+                "colorId": "5", "transparency": "transparent",
+                "reminders": { "useDefault": false, "overrides": [{ "method": "email", "minutes": 60 }, { "method": "popup", "minutes": 10 }] },
+                "organizer": { "email": "boss@x" },
+                "attendees": [{ "email": "boss@x", "organizer": true, "responseStatus": "accepted" }, { "email": "me@x", "self": true }, { "email": "room@x", "resource": true }],
+            }),
+            "c",
+        )
+        .unwrap();
+        assert_eq!(e.location.as_deref(), Some("Room 4"));
+        assert!(e.description.is_none(), "blank text is no description");
+        assert_eq!(e.meet_url.as_deref(), Some("https://meet.example/abc"));
+        assert_eq!(e.reminders, Some(vec![10]));
+        assert!(e.transparent && e.color_id.as_deref() == Some("5"));
+        assert_eq!(e.attendees.len(), 2, "rooms are not guests");
+        assert_eq!(e.my_response.as_deref(), Some("needsAction"));
+        assert!(!e.organizer_self);
+    }
+
+    #[test]
+    fn extras_set_and_clear_fields() {
+        let mut body = json!({});
+        apply_extras(&mut body, &Extras { color_id: Some(String::new()), reminders: Some(vec![0, 30]), transparent: Some(false), ..Default::default() });
+        assert!(body["colorId"].is_null() && body.get("colorId").is_some());
+        assert_eq!(body["reminders"]["overrides"][1]["minutes"], 30);
+        assert_eq!(body["transparency"], "opaque");
+        assert!(body.get("location").is_none());
+        let mut body = json!({});
+        apply_extras(&mut body, &Extras { use_default_reminders: Some(true), reminders: Some(vec![5]), ..Default::default() });
+        assert_eq!(body["reminders"], json!({ "useDefault": true }));
     }
 
     #[test]
