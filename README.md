@@ -29,18 +29,26 @@ from the keyboard, and talks to the Google Calendar API directly, with no server
 - **Keyboard first**: `h`/`l` to move, `t` for today, `a` to add, `Tab` through events,
   `e`/`y`/`x` to edit, duplicate or delete, `g` to jump to a date. `Ctrl+/` shows every
   shortcut for the screen you're on. Shortcuts keep working on non-Latin keyboard layouts.
-- **Mouse friendly too**: click or drag an empty slot to create an event, click to edit,
-  right-click for a menu, and toolbar buttons for navigation and views.
+- **Mouse friendly too**: click or drag an empty slot to create an event, drag an event to move
+  it (or its bottom edge to resize it), click it for its details, right-click for a menu.
+- **Quick add** (`A`): type `lunch with Sam fri 1pm for 2h #personal every week` and see how it
+  was understood before you press Enter. **Search** (`/`) by title, place or notes.
+- **Event details**: place (opens in maps), video call link (`j` joins), notes, guests and their
+  answers, and RSVP yes / no / maybe. Colors, busy / free and reminders in the form.
+- **Reminders** as desktop notifications, a **tray icon** showing your next event, and closing the
+  window keeps calibre running there. A system-wide shortcut (`Ctrl+Alt+C`) opens quick add.
 - **Real two-way Google sync**: all your calendars, create / edit / move / delete, repeating
   events (this one or the whole series), and time zones kept intact on edit.
 - **Offline-friendly**: calendars and events are cached, so the app opens immediately and still
-  shows your week without a connection. The header says how fresh the data is.
+  shows your week without a connection. Changes made offline are queued and sent when you're
+  back; only what changed since the last sync is fetched.
 - **Shamsi (Jalali) dates** alongside Gregorian ones, and weeks starting on Saturday, Sunday or Monday.
 - **[Taskwarrior](https://taskwarrior.org) tasks** (if `task` is installed) in the all-day strip,
   on the grid, and as priority dots in the month and list views.
 - **Themes**: dark, light, or follow the system. 12 or 24-hour clock.
-- **Private by design**: your sign-in token stays on your machine (owner-only file), and requests
-  go straight to Google.
+- **Private by design**: your sign-in token stays on your machine, in the OS keychain (or an
+  owner-only file where there is none), and requests go straight to Google.
+- **Updates itself** from GitHub releases (signed).
 
 <table>
   <tr>
@@ -61,9 +69,10 @@ from the keyboard, and talks to the Google Calendar API directly, with no server
 
 ## Getting started
 
-There are no published installers yet; build it from source (it takes a few minutes the first time).
+Installers for Linux, macOS and Windows are on the [releases page](https://github.com/hamwynp/calibre/releases)
+when one is published; installed apps update themselves. Or build it from source (a few minutes the first time):
 
-**Requirements:** Node 22.12+, Rust 1.88+, and
+**Requirements:** Node 22.12+, Rust 1.88+, on Linux also `libdbus-1-dev` and `libayatana-appindicator3-dev`,, and
 [Tauri's system dependencies](https://tauri.app/start/prerequisites/) for your OS.
 
 ```sh
@@ -90,7 +99,7 @@ scripts/install-local.sh   # builds, then installs to ~/.local/bin with a deskto
 
 On any OS, `npm run tauri build` makes installers (`.deb`/`.rpm`/AppImage, `.dmg`, `.msi`)
 under `src-tauri/target/release/bundle/`. Pushing a `v*` tag builds all three platforms in CI
-and drafts a GitHub release.
+and drafts a GitHub release with signed update files; publishing it ships the update.
 
 ## Keyboard shortcuts
 
@@ -102,16 +111,19 @@ Press `Ctrl+/` anywhere in the app for the full list for that screen.
 | `h` / `l` (or `←` / `→`) | Previous / next week, day or month |
 | `t` | Today |
 | `a` | Add an event |
+| `A` | Quick add from one line |
+| `/` | Search events |
 | `g` | Go to a date (`2026-12-08`, `12-08`, `15`, `+30`, `-7`, `tomorrow`) |
 | `v` | Choose which calendars are shown |
 | `b` | Show / hide the sidebar |
 | `r` | Refresh from Google now |
-| `Ctrl+I` | Settings: theme, week start, 24-hour clock, Shamsi dates, sidebar |
+| `Ctrl+I` | Settings: theme, week start, clock, Shamsi dates, sidebar, notifications, tray, global shortcut |
 | `Ctrl+/` | Shortcuts for this screen |
 
 | Week, day and month | |
 | --- | --- |
 | `Tab` / `Shift+Tab` | Select the next / previous event |
+| `Space` or `o` | Show its details (`j` join call, `a` / `n` / `m` answer, `g` open in Google) |
 | `e` or `Enter` | Edit the selected event |
 | `y` | Duplicate it |
 | `x` or `Delete` | Delete it (asks first; for repeating events, this one or the series) |
@@ -173,8 +185,7 @@ view or theme, which is handy for screenshots.
 
 ## Roadmap
 
-See **[docs/PLAN.md](docs/PLAN.md)**. Next up: reminders and notifications, event details
-(location, description, guests), search, and a queue so changes made offline sync later.
+See **[docs/PLAN.md](docs/PLAN.md)**.
 
 ## Contributing
 

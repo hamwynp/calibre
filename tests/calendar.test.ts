@@ -82,3 +82,29 @@ describe("dragging an event", () => {
     expect(snapMinutes(40, 40)).toBe(60);
   });
 });
+
+import { dueReminders, nextLine } from "../src/reminders";
+
+describe("reminders", () => {
+  const t = (h: number, m = 0) => new Date(2026, 11, 5, h, m).getTime();
+  const ev = (id: string, h: number, extra = {}) => ({ id, title: id, calendarId: "c", start: new Date(t(h)), end: new Date(t(h + 1)), allDay: false, ...extra });
+  const cals = [{ id: "c", name: "C", color: "", writable: true, defaultReminders: [10] }];
+
+  it("go off once, in the minute they are due, using the calendar's defaults", () => {
+    const evs = [ev("a", 15), ev("b", 16, { reminders: [0, 60] })];
+    expect(dueReminders(evs, cals, new Set(), t(14, 49), t(14, 50)).map((r) => r.key)).toEqual([`a|${t(15)}|10`]);
+    expect(dueReminders(evs, cals, new Set(), t(14, 50), t(15, 0)).map((r) => r.ev.id)).toEqual(["b"]); // b's 60 min
+    expect(dueReminders(evs, cals, new Set(), t(14, 51), t(14, 52))).toEqual([]);
+  });
+
+  it("skip declined events, hidden calendars and events with no reminders", () => {
+    const evs = [ev("a", 15, { myResponse: "declined" }), ev("b", 15, { reminders: [] })];
+    expect(dueReminders(evs, cals, new Set(), t(14), t(15))).toEqual([]);
+    expect(dueReminders([ev("c", 15)], cals, new Set(["c"]), t(14), t(15))).toEqual([]);
+  });
+
+  it("name the next event for the tray", () => {
+    expect(nextLine([ev("Standup", 15), ev("Lunch", 13)], new Set(), new Date(t(14)))).toBe("Next: Standup · 3pm");
+    expect(nextLine([], new Set(), new Date(t(14)))).toBe("Nothing coming up");
+  });
+});

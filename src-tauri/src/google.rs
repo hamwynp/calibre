@@ -2,8 +2,8 @@
 //!
 //! Sign-in is OAuth 2.0 for installed apps: the system browser opens Google's consent page,
 //! Google redirects to a temporary `http://127.0.0.1:<port>` listener, and the code is exchanged
-//! (with PKCE) for a refresh token that is stored owner-only in `google-token.json` in the app
-//! data dir. Access tokens are refreshed here as needed.
+//! (with PKCE) for a refresh token that is kept in the OS keychain (or, where there is none,
+//! owner-only in `google-token.json` in the app data dir). Access tokens are refreshed as needed.
 //!
 //! The OAuth *client* (id + secret) comes from, in order: `google-client.json` in the app data
 //! dir, a client embedded at build time (`CALIBRE_GOOGLE_CLIENT_ID` / `_SECRET`), or the client of
@@ -133,7 +133,11 @@ fn client_config(app: &AppHandle) -> Result<ClientConfig, String> {
     {
         return Ok(c);
     }
-    if let (Some(id), Some(secret)) = (option_env!("CALIBRE_GOOGLE_CLIENT_ID"), option_env!("CALIBRE_GOOGLE_CLIENT_SECRET")) {
+    // (CI sets these from repository secrets; unset secrets come through as empty strings)
+    if let (Some(id), Some(secret)) = (option_env!("CALIBRE_GOOGLE_CLIENT_ID"), option_env!("CALIBRE_GOOGLE_CLIENT_SECRET"))
+        && !id.is_empty()
+        && !secret.is_empty()
+    {
         return Ok(ClientConfig { client_id: id.into(), client_secret: secret.into() });
     }
     if let Ok(t) = read_token(app) {
@@ -152,9 +156,45 @@ fn remember_client(app: &AppHandle, c: &ClientConfig) {
     }
 }
 
+/// The sign-in's entry in the OS keychain (macOS Keychain, Windows Credential Manager, Secret
+/// Service on Linux), when there is one.
+fn keychain() -> Option<keyring::Entry> {
+    keyring::Entry::new("dev.calibre.app", "google-sign-in").ok()
+}
+
+/// Keep the sign-in in the keychain if possible (and remove the file), else in the owner-only file.
+fn write_token(app: &AppHandle, tok: &StoredToken) -> Result<(), String> {
+    let txt = serde_json::to_string(tok).map_err(|e| e.to_string())?;
+    if let Some(k) = keychain()
+        && k.set_password(&txt).is_ok()
+        && k.get_password().ok().as_deref() == Some(txt.as_str())
+    {
+        let _ = std::fs::remove_file(token_path(app)?);
+        return Ok(());
+    }
+    write_private(&token_path(app)?, &txt)
+}
+
 fn read_token(app: &AppHandle) -> Result<StoredToken, String> {
-    let txt = std::fs::read_to_string(token_path(app)?).map_err(|_| format!("{SIGN_IN}Not signed in to Google"))?;
-    serde_json::from_str::<StoredToken>(&txt).map_err(|_| format!("{SIGN_IN}Not signed in to Google"))
+    let not_signed_in = || format!("{SIGN_IN}Not signed in to Google");
+    if let Some(Ok(txt)) = keychain().map(|k| k.get_password())
+        && let Ok(t) = serde_json::from_str::<StoredToken>(&txt)
+    {
+        return Ok(t);
+    }
+    let txt = std::fs::read_to_string(token_path(app)?).map_err(|_| not_signed_in())?;
+    let tok = serde_json::from_str::<StoredToken>(&txt).map_err(|_| not_signed_in())?;
+    // a sign-in from before the keychain was used: move it there
+    let _ = write_token(app, &tok);
+    Ok(tok)
+}
+
+fn forget_token(app: &AppHandle) -> Result<(), String> {
+    if let Some(k) = keychain() {
+        let _ = k.delete_credential();
+    }
+    let _ = std::fs::remove_file(token_path(app)?);
+    Ok(())
 }
 
 async fn access_token(app: &AppHandle, st: &GoogleState) -> Result<String, String> {
@@ -1008,7 +1048,7 @@ pub async fn google_sign_in(app: AppHandle, st: State<'_, GoogleState>) -> Resul
         refresh_token: refresh,
         token_uri: default_token_uri(),
     };
-    write_private(&token_path(&app)?, &serde_json::to_string(&tok).map_err(|e| e.to_string())?)?;
+    write_token(&app, &tok)?;
     remember_client(&app, &client);
     *st.access.lock().await = Some((access, Instant::now() + Duration::from_secs(ttl)));
     Ok(())
@@ -1027,7 +1067,7 @@ pub async fn google_sign_out(app: AppHandle, st: State<'_, GoogleState>) -> Resu
         // best effort: tell Google to forget this grant
         let _ = st.client.post("https://oauth2.googleapis.com/revoke").form(&[("token", tok.refresh_token.as_str())]).send().await;
     }
-    let _ = std::fs::remove_file(token_path(&app)?);
+    forget_token(&app)?;
     *st.access.lock().await = None;
     Ok(())
 }

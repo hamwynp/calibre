@@ -77,9 +77,17 @@ export interface Settings {
   /** 24-hour clock instead of am/pm. */
   hour24: boolean;
   theme: Theme;
+  /** Desktop notifications for event reminders. */
+  notifications: boolean;
+  /** Closing the window keeps calibre in the tray (reminders keep coming). */
+  closeToTray: boolean;
+  /** Global shortcut that shows calibre with quick add, or "off". */
+  hotkey: string;
 }
 
-export const DEFAULT_SETTINGS: Settings = { shamsi: true, weekStart: 1, hour24: false, theme: "dark" };
+export const HOTKEYS = ["off", "CommandOrControl+Alt+C", "CommandOrControl+Alt+Space", "Super+Shift+C"];
+
+export const DEFAULT_SETTINGS: Settings = { shamsi: true, weekStart: 1, hour24: false, theme: "dark", notifications: true, closeToTray: true, hotkey: "CommandOrControl+Alt+C" };
 
 /** Stored settings -> valid settings: anything missing or unknown gets its default. */
 export function parseSettings(raw: unknown): Settings {
@@ -90,6 +98,9 @@ export function parseSettings(raw: unknown): Settings {
     weekStart: r.weekStart === 6 || r.weekStart === 0 || r.weekStart === 1 ? r.weekStart : d.weekStart,
     hour24: typeof r.hour24 === "boolean" ? r.hour24 : d.hour24,
     theme: r.theme === "dark" || r.theme === "light" || r.theme === "system" ? r.theme : d.theme,
+    notifications: typeof r.notifications === "boolean" ? r.notifications : d.notifications,
+    closeToTray: typeof r.closeToTray === "boolean" ? r.closeToTray : d.closeToTray,
+    hotkey: typeof r.hotkey === "string" && HOTKEYS.includes(r.hotkey) ? r.hotkey : d.hotkey,
   };
 }
 

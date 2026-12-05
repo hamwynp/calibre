@@ -1,5 +1,5 @@
 import { $, el, keyOf } from "./ui";
-import type { Settings } from "./store";
+import { HOTKEYS, type Settings } from "./store";
 
 export interface SettingsDeps {
   get: () => Settings;
@@ -45,6 +45,9 @@ function choiceOption<T>(label: string, hint: string, choices: [T, string][], ge
  * The Ctrl+I panel. j/k or arrows move, Space/Enter/l changes the option (h goes back),
  * Esc or Ctrl+I closes.
  */
+/** "CommandOrControl+Alt+C" -> "Ctrl+Alt+C" (⌘ on a Mac). */
+export const hotkeyLabel = (h: string): string => h.replace("CommandOrControl", navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl");
+
 export function createSettings(deps: SettingsDeps): { toggle: () => void; close: () => void; isOpen: () => boolean } {
   const overlay = $<HTMLDivElement>("settings");
   const list = $<HTMLDivElement>("settings-list");
@@ -73,6 +76,15 @@ export function createSettings(deps: SettingsDeps): { toggle: () => void; close:
       () => deps.set({ shamsi: !deps.get().shamsi }),
     ),
     toggleOption("Sidebar", "Mini calendar and calendar list (same as the b key)", deps.sidebar, deps.toggleSidebar),
+    toggleOption("Reminder notifications", "A desktop notification for each event reminder", () => deps.get().notifications, () => deps.set({ notifications: !deps.get().notifications })),
+    toggleOption("Keep running in the tray", "Closing the window keeps calibre in the tray, so reminders still come", () => deps.get().closeToTray, () => deps.set({ closeToTray: !deps.get().closeToTray })),
+    choiceOption<string>(
+      "Quick add from anywhere",
+      "A system-wide shortcut that shows calibre with quick add (X11, macOS, Windows)",
+      HOTKEYS.map((h) => [h, h === "off" ? "Off" : hotkeyLabel(h)]),
+      () => deps.get().hotkey,
+      (hotkey) => deps.set({ hotkey }),
+    ),
   ];
 
   const isOpen = () => !overlay.hidden;

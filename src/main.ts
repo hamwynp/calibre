@@ -16,6 +16,7 @@ import { createSettings } from "./settings";
 import { loadCollapsed, loadDismissed, loadHiddenCalendars, loadSettings, loadSidebarShown, saveCollapsed, saveDismissed, saveHiddenCalendars, saveSettings, saveSidebarShown } from "./store";
 import { initForm, loadLastCal, saveLastCal } from "./form";
 import { createQuickAdd, createSearch } from "./palette";
+import { startDesktop } from "./desktop";
 import { createHelp } from "./help";
 import { menuOpen, showMenu } from "./contextmenu";
 import { navItems, navKey, type NavItem } from "./nav";
@@ -329,6 +330,7 @@ async function load(mode: ScrollMode, force = false): Promise<void> {
   }
   syncCalendars();
   render(seq === loadSeq && !peek?.complete ? mode : "keep");
+  desktop.refresh();
 }
 
 /**
@@ -492,6 +494,7 @@ const settingsPanel = createSettings({
     saveSettings(settings);
     setHour24(settings.hour24);
     applyTheme(settings.theme);
+    desktop.settingsChanged();
     if (weekMoved) void load("keep");
     else render("keep");
   },
@@ -917,6 +920,18 @@ if (!inTauri()) {
   const th = q.get("theme");
   if (th === "light" || th === "dark") applyTheme(th);
 }
+
+const desktop = startDesktop({
+  events: () => provider.cachedEvents?.() ?? events,
+  calendars: () => calendars,
+  hidden: () => hidden,
+  settings: () => settings,
+  quickAdd: () => {
+    closeDetails();
+    quick.open();
+  },
+  notify,
+});
 
 void (async () => {
   void refreshTasks();

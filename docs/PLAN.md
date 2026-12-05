@@ -21,20 +21,24 @@
 - [x] Header toolbar (navigation, view switcher, new event); time grid fills the window
 - [x] Shortcuts work on non-Latin keyboard layouts
 
-## Next
-- Reminders and desktop notifications
-- Event details: location, description, guests, video link; a read-only details popover
-- Search (`/`) across cached events
-- Offline change queue: create / edit / delete while offline, sync later
-- Drag to move / resize events on the grid
-- Incremental sync with Google's `syncToken` instead of refetching the window
+## v0.2
+- [x] Event details card: place, video call, notes, guests, RSVP; colors, busy / free, reminders in the form
+- [x] Reminder notifications; tray icon with the next event; close to tray; one instance only
+- [x] System-wide quick-add shortcut (X11, macOS, Windows; not on Wayland)
+- [x] Search (`/`): cached events at once, Google for the rest
+- [x] Quick add (`A`) with natural-language dates, times, lengths, `#calendar` and repeats
+- [x] Drag events to move (across days) or resize; repeating ones ask this one / the series
+- [x] Events of 24 hours or more shown in the all-day strip
+- [x] Offline change queue; incremental sync (`updatedMin`) with a full refresh every 15 min
+- [x] Sign-in in the OS keychain (file fallback); a content security policy
+- [x] Signed auto-update from GitHub releases; CI builds update files on tags
 
-## Later
-- Store the sign-in in the OS keychain instead of a file
-- Natural-language quick add ("lunch with Sam fri 1pm")
-- Published, signed installers; auto-update
+## Next
+- Drag all-day events between days; drag in the month view
+- Snooze / open-the-event from a notification
+- A built-in Google OAuth client for releases (needs a verified Google Cloud project)
 - More providers behind `CalendarProvider` (CalDAV, Outlook)
 
 ## Open decisions
 - UI stack: decided - Tauri + TypeScript
-- Where tokens are stored: an owner-only file for now; OS keychain later
+- Where tokens are stored: decided - OS keychain, owner-only file as fallback
