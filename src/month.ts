@@ -3,6 +3,7 @@ import { addDays, fmtTime, sameDay, startOfDay, weekDayNames, weekStartOf, type 
 import { dayBalls, dayKey, tasksByDay } from "./tasks";
 import { jalaliOf } from "./jalali";
 import { navKey } from "./nav";
+import { inStrip } from "./layout";
 import { $, el } from "./ui";
 
 export interface MonthCtx {
@@ -77,14 +78,15 @@ export function renderMonth(ctx: MonthCtx): void {
     const next = addDays(day, 1);
     const todays = ctx.events
       .filter((ev) => ev.end > day && ev.start < next)
-      .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.getTime() - b.start.getTime());
+      .sort((a, b) => Number(inStrip(b)) - Number(inStrip(a)) || a.start.getTime() - b.start.getTime());
     if (todays.length) {
       const list = el("div", "mevs");
       for (const ev of todays) {
         const color = ctx.colorOf(ev);
-        const chip = el("div", "mev" + (ev.allDay ? " allday" : "") + (ctx.cursor && navKey(ev, day) === ctx.cursor ? " kcur" : ""));
+        const long = inStrip(ev);
+        const chip = el("div", "mev" + (long ? " allday" : "") + (ctx.cursor && navKey(ev, day) === ctx.cursor ? " kcur" : ""));
         chip.title = ev.title + (ev.allDay ? "" : "\n" + fmtTime(ev.start) + " – " + fmtTime(ev.end));
-        if (ev.allDay) chip.style.background = color;
+        if (long) chip.style.background = color;
         else {
           chip.style.background = `color-mix(in srgb, ${color} 24%, transparent)`;
           chip.style.borderLeftColor = color;

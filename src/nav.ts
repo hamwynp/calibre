@@ -1,5 +1,6 @@
 import type { CalEvent } from "./types";
 import { addDays, fmtKey, startOfDay } from "./dates";
+import { inStrip } from "./layout";
 
 /** One stop of the Tab cursor: an event as drawn on a particular day. */
 export interface NavItem {
@@ -22,7 +23,7 @@ export function navItems(events: CalEvent[], days: Date[]): NavItem[] {
     const de = addDays(ds, 1);
     const today = events
       .filter((ev) => (ev.allDay ? ev.start <= ds && ev.end > ds : ev.end > ds && ev.start < de))
-      .sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.getTime() - b.start.getTime());
+      .sort((a, b) => Number(inStrip(b)) - Number(inStrip(a)) || a.start.getTime() - b.start.getTime());
     for (const ev of today) out.push({ ev, day: ds, key: navKey(ev, ds) });
   }
   return out;

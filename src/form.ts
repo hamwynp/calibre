@@ -1,4 +1,6 @@
-import type { CalEvent, Calendar, CalendarProvider, EditPatch, EditSource, NewEvent, Recurrence } from "./types";
+import type { CalEvent, Calendar, CalendarProvider, EditPatch, EditSource, EventExtras, NewEvent, Recurrence } from "./types";
+import { EVENT_COLORS } from "./colors";
+import { reminderText } from "./details";
 import { addDays, fmtKey, formLength, pad2, parseDate, parseTime, startOfDay } from "./dates";
 import { REPEAT_OPTIONS } from "./recurrence";
 import { keyOf } from "./ui";
@@ -17,14 +19,14 @@ const EMPTY: Draft = { title: "", date: "", start: "", len: "", until: "" };
 
 /** The calendar the last event was successfully added to (not just browsed past in the list). */
 const LAST_CAL_KEY = "calibre.lastCalendar";
-const loadLastCal = (): string => {
+export const loadLastCal = (): string => {
   try {
     return localStorage.getItem(LAST_CAL_KEY) ?? "";
   } catch {
     return "";
   }
 };
-const saveLastCal = (id: string): void => {
+export const saveLastCal = (id: string): void => {
   try {
     localStorage.setItem(LAST_CAL_KEY, id);
   } catch {
@@ -45,6 +47,15 @@ function repeatIndex(rec: Recurrence | null): number {
   if (!rec) return 0;
   return Math.max(0, REPEAT_OPTIONS.findIndex((o) => o.rec && o.rec.freq === rec.freq && o.rec.interval === rec.interval));
 }
+
+/** Reminder choices: null = the calendar's default reminders, [] = none. */
+const REMINDERS: { label: string; value: number[] | null }[] = [
+  { label: "Calendar default", value: null },
+  { label: "No reminder", value: [] },
+  { label: "At the start", value: [0] },
+  ...[5, 10, 30, 60, 1440].map((m) => ({ label: reminderText(m), value: [m] })),
+];
+const sameList = (a: number[] | null, b: number[] | null): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A clicked or dragged slot in the calendar: what the add form starts with. */
 export interface Slot {
@@ -199,6 +210,8 @@ export function initForm(deps: FormDeps): {
   const fStart = $<HTMLInputElement>("f-start");
   const fLen = $<HTMLInputElement>("f-len");
   const fUntil = $<HTMLInputElement>("f-until");
+  const fLoc = $<HTMLInputElement>("f-loc");
+  const fNotes = $<HTMLTextAreaElement>("f-notes");
   const untilRow = $<HTMLElement>("f-until-row");
   const repRow = $<HTMLElement>("f-rep-row");
   const scopeRow = $<HTMLElement>("f-scope-row");
@@ -225,6 +238,10 @@ export function initForm(deps: FormDeps): {
   let calsAtOpen: Calendar[] = [];
   const calList = (): Calendar[] => calsAtOpen;
   const KEEP = REPEAT_OPTIONS.length; // index of the "keep current rule" entry
+  /** Reminders of the event being edited when they are none of the usual choices (kept as an extra entry). */
+  let ownReminders: number[] | null = null;
+  /** Details as the form was opened with (editing), to send only what changed. */
+  let initialExtras: Required<Pick<EventExtras, "location" | "description" | "colorId" | "transparent" | "reminders">> | null = null;
 
   const cal = new Dropdown($("f-cal"), "f-cal", () => calList().map((c) => ({ label: c.name, color: c.color })), () => {});
   const rep = new Dropdown(
@@ -233,6 +250,11 @@ export function initForm(deps: FormDeps): {
     () => [...REPEAT_OPTIONS.map((o) => ({ label: o.label })), ...(customRule ? [{ label: "Keep current rule (custom)" }] : [])],
     () => syncRows(),
   );
+  const color = new Dropdown($("f-color"), "f-color", () => [{ label: "Calendar color", color: calList()[cal.idx]?.color }, ...EVENT_COLORS.map((c) => ({ label: c.name, color: c.hex }))], () => {});
+  const busyDd = new Dropdown($("f-busy"), "f-busy", () => [{ label: "Busy" }, { label: "Free" }], () => {});
+  const remItems = (): { label: string; value: number[] | null }[] =>
+    ownReminders ? [...REMINDERS, { label: ownReminders.map(reminderText).join(", "), value: ownReminders }] : REMINDERS;
+  const rem = new Dropdown($("f-rem"), "f-rem", () => remItems(), () => {});
   const scope = new Dropdown($("f-scope"), "f-scope", () => [{ label: "This event only" }, { label: "All events in the series" }], () => {
     fillTimes();
     syncRows();
@@ -272,12 +294,10 @@ export function initForm(deps: FormDeps): {
   function showAll(pick: (cals: Calendar[]) => number): void {
     calsAtOpen = deps.calendars();
     cal.idx = Math.max(0, pick(calsAtOpen));
-    cal.render();
-    rep.render();
-    scope.render();
-    cal.close();
-    rep.close();
-    scope.close();
+    for (const d of [cal, rep, scope, color, busyDd, rem]) {
+      d.render();
+      d.close();
+    }
     syncRows();
     setStatus("");
     overlay.hidden = false;
@@ -299,6 +319,8 @@ export function initForm(deps: FormDeps): {
     fLen.value = draft.len;
     fUntil.value = draft.until;
     rep.idx = 0; // a new event never repeats unless you say so
+    fillExtras(null);
+    initialExtras = null;
     showAll(lastUsed);
   }
 
@@ -313,6 +335,8 @@ export function initForm(deps: FormDeps): {
     fLen.value = slot.len;
     remember();
     rep.idx = 0;
+    fillExtras(null);
+    initialExtras = null;
     showAll(lastUsed);
   }
 
@@ -326,6 +350,8 @@ export function initForm(deps: FormDeps): {
     fUntil.value = edit.initialUntil;
     scope.idx = 0;
     rep.idx = edit.initialRep;
+    fillExtras(ev);
+    initialExtras = extrasNow();
     fillTimes();
     showAll((cals) => cals.findIndex((c) => c.id === ev.calendarId));
   }
@@ -345,6 +371,8 @@ export function initForm(deps: FormDeps): {
     const exotic = !!rule?.exotic;
     rep.idx = rule && !exotic ? repeatIndex(rule.rec) : 0;
     fUntil.value = rule && !exotic ? untilText(rule.rec) : "";
+    fillExtras(ev);
+    initialExtras = null;
     remember();
     showAll((cals) => {
       const own = cals.findIndex((c) => c.id === ev.calendarId);
@@ -353,10 +381,29 @@ export function initForm(deps: FormDeps): {
     if (exotic) setStatus("This event's custom repeat rule was not copied; set Repeat if you want one.");
   }
 
+  /** Location, notes, color, free/busy and reminders: from an event, or blank. */
+  function fillExtras(ev: CalEvent | null): void {
+    fLoc.value = ev?.location ?? "";
+    fNotes.value = ev?.description ?? "";
+    color.idx = Math.max(0, EVENT_COLORS.findIndex((c) => c.id === ev?.colorId) + 1);
+    busyDd.idx = ev?.transparent ? 1 : 0;
+    const r = ev?.reminders ?? null;
+    ownReminders = r && !REMINDERS.some((o) => sameList(o.value, r)) ? r : null;
+    rem.idx = Math.max(0, remItems().findIndex((o) => sameList(o.value, r)));
+  }
+
+  function extrasNow(): Required<Pick<EventExtras, "location" | "description" | "colorId" | "transparent" | "reminders">> {
+    return {
+      location: fLoc.value.trim() || null,
+      description: fNotes.value.trim() || null,
+      colorId: color.idx > 0 ? EVENT_COLORS[color.idx - 1]!.id : null,
+      transparent: busyDd.idx === 1,
+      reminders: remItems()[rem.idx]?.value ?? null,
+    };
+  }
+
   function close(): void {
-    cal.close();
-    rep.close();
-    scope.close();
+    for (const d of [cal, rep, scope, color, busyDd, rem]) d.close();
     overlay.hidden = true;
     busy = false;
     edit = null;
@@ -369,6 +416,8 @@ export function initForm(deps: FormDeps): {
     fTitle.value = fDate.value = fStart.value = fLen.value = fUntil.value = "";
     rep.idx = 0;
     rep.render();
+    fillExtras(null);
+    for (const d of [color, busyDd, rem]) d.render();
     syncRows();
     persist();
     setStatus("Draft cleared");
@@ -431,11 +480,25 @@ export function initForm(deps: FormDeps): {
         // only send a repeat rule when it was actually changed: re-sending would drop the series' skipped dates
         const changed = rep.idx !== e.initialRep || (rep.idx > 0 && rep.idx < KEEP && fUntil.value.trim() !== e.initialUntil);
         const timesChanged = !filled || fDate.value !== filled.date || fStart.value !== filled.start || fLen.value !== filled.len;
-        const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, timesChanged, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep" };
+        const now = extrasNow();
+        const extras: EventExtras = {};
+        for (const k of Object.keys(now) as (keyof typeof now)[]) {
+          if (JSON.stringify(now[k]) !== JSON.stringify(initialExtras?.[k])) (extras as Record<string, unknown>)[k] = now[k];
+        }
+        const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, timesChanged, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep", extras };
         setStatus("Saving...");
         await deps.provider.updateEvent(e.ev, e.src, patch, e.src.series && scope.idx === 1 ? "all" : "one");
       } else {
-        const ev: NewEvent = { title, calendarId: calendar.id, start, end, allDay, recurrence };
+        const x = extrasNow();
+        // only what was set: a new event otherwise follows its calendar's defaults
+        const ev: NewEvent = {
+          title, calendarId: calendar.id, start, end, allDay, recurrence,
+          ...(x.location ? { location: x.location } : {}),
+          ...(x.description ? { description: x.description } : {}),
+          ...(x.colorId ? { colorId: x.colorId } : {}),
+          ...(x.transparent ? { transparent: true } : {}),
+          ...(x.reminders ? { reminders: x.reminders } : {}),
+        };
         setStatus(`Adding to ${calendar.name}...`);
         await deps.provider.createEvent(ev);
         saveLastCal(calendar.id);
@@ -477,13 +540,15 @@ export function initForm(deps: FormDeps): {
     } else if (e.ctrlKey && k.toLowerCase() === "l") {
       clearForm();
     } else if (k === "Enter") {
+      if (e.shiftKey && document.activeElement === fNotes) return; // a new line in the notes
       void submit();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(document.activeElement === fNotes && fNotes.value.includes("\n"))) {
       const order: HTMLElement[] = [];
       if (!scopeRow.hidden) order.push(scope.box);
       order.push(fTitle, fDate, fStart, fLen, cal.box);
       if (!repRow.hidden) order.push(rep.box);
       if (!untilRow.hidden) order.push(fUntil);
+      order.push(fLoc, color.box, busyDd.box, rem.box, fNotes);
       const i = order.indexOf(document.activeElement as HTMLElement);
       if (i < 0) return;
       order[(i + (e.key === "ArrowDown" ? 1 : order.length - 1)) % order.length]!.focus();

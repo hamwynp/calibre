@@ -14,7 +14,8 @@ import { inTauri, loadTasks } from "./tasks";
 import { jalaliMonthLabel } from "./jalali";
 import { createSettings } from "./settings";
 import { loadCollapsed, loadDismissed, loadHiddenCalendars, loadSettings, loadSidebarShown, saveCollapsed, saveDismissed, saveHiddenCalendars, saveSettings, saveSidebarShown } from "./store";
-import { initForm } from "./form";
+import { initForm, loadLastCal, saveLastCal } from "./form";
+import { createQuickAdd, createSearch } from "./palette";
 import { createHelp } from "./help";
 import { menuOpen, showMenu } from "./contextmenu";
 import { navItems, navKey, type NavItem } from "./nav";
@@ -502,6 +503,40 @@ const settingsPanel = createSettings({
 
 const goto = createGoto({ viewing: () => anchor, go: pickDate });
 
+// ---------- search (/) and quick add (A) ----------
+const search = createSearch({
+  cached: () => provider.cachedEvents?.() ?? events,
+  remote: provider.search ? (q) => provider.search!(q) : undefined,
+  hidden: () => hidden,
+  calendars: () => calendars,
+  colorOf: (ev) => colorOf(ev),
+  go: (ev) => void goToEvent(ev),
+});
+
+/** Show an event's day (in the current view; the list goes to the week), select it and open its card. */
+async function goToEvent(ev: CalEvent): Promise<void> {
+  anchor = startOfDay(ev.start < today() && ev.end > today() ? today() : ev.start);
+  if (view === "list") view = "week";
+  kcur = navKey(ev, anchor);
+  await load("keep");
+  const el = document.querySelector(".kcur");
+  el?.scrollIntoView({ block: "center" });
+  details(ev, el);
+}
+
+const quick = createQuickAdd({
+  calendars: () => calendars.filter((c) => c.writable),
+  defaultCalendar: () => {
+    const w = calendars.filter((c) => c.writable);
+    return w.find((c) => c.id === loadLastCal()) ?? w[0];
+  },
+  create: async (ev) => {
+    await provider.createEvent(ev);
+    saveLastCal(ev.calendarId);
+    await load("keep");
+  },
+});
+
 // ---------- header buttons (the same as h / t / l, d / w / m / s and a) ----------
 for (const b of document.querySelectorAll<HTMLButtonElement>("#app .top .tb")) {
   b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the keyboard where it was
@@ -645,7 +680,7 @@ function eventMenu(ev: CalEvent, x: number, y: number): void {
 }
 
 /** A dialog or menu has the keyboard. */
-const modalOpen = (): boolean => detailsOpen() || form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || goto.isOpen() || confirm.isOpen() || menuOpen();
+const modalOpen = (): boolean => detailsOpen() || search.isOpen() || quick.isOpen() || form.isOpen() || picker.isOpen() || signin.isOpen() || settingsPanel.isOpen() || goto.isOpen() || confirm.isOpen() || menuOpen();
 
 const help = createHelp(() => (form.isOpen() ? "form" : picker.isOpen() ? "calendars" : view));
 
@@ -745,6 +780,8 @@ document.addEventListener("keydown", (e) => {
     case "v": picker.open(); break;
     case "b": sidebarShown = !sidebarShown; saveSidebarShown(sidebarShown); render("keep"); break;
     case "a": form.open(); break;
+    case "A": quick.open(); break;
+    case "/": search.open(); break;
     case "r": void refreshAll(); break; // fetches even if the cache looks fresh
     default: return;
   }
@@ -807,6 +844,29 @@ window.addEventListener("online", () => void refreshAll());
 let touched = false;
 for (const ev of ["wheel", "keydown", "mousedown"]) document.addEventListener(ev, () => (touched = true), { capture: true, once: true });
 
+/** Browser demo only: ?open=search|quick|form|details[&q=text] opens a box (for screenshots and testing). */
+function demoOpen(): void {
+  if (inTauri()) return;
+  const q = new URLSearchParams(location.search);
+  const text = q.get("q") ?? "";
+  if (q.get("open")) document.documentElement.classList.add("no-anim"); // screenshots catch the first frame
+  const type = (id: string) => {
+    const input = $<HTMLInputElement>(id);
+    input.value = text;
+    input.dispatchEvent(new Event("input"));
+  };
+  switch (q.get("open")) {
+    case "search": search.open(); type("search-input"); break;
+    case "quick": quick.open(); type("quick-input"); break;
+    case "form": form.open(); break;
+    case "details": {
+      const ev = events.find((e) => e.title.toLowerCase().includes(text.toLowerCase() || "sync"));
+      if (ev) openEvent(ev, ev.start);
+      break;
+    }
+  }
+}
+
 // Browser demo only: ?view=month&theme=light opens a given view / theme (for screenshots), unsaved.
 if (!inTauri()) {
   const q = new URLSearchParams(location.search);
@@ -826,6 +886,6 @@ void (async () => {
     return;
   }
   // draws the cached events first; the network is only waited for when there are none
-  void load("now");
-  for (const ms of [60, 250, 700]) setTimeout(() => !touched && view === "week" && showsToday() && render("now"), ms);
+  void load("now").then(() => demoOpen());
+  for (const ms of [60, 250, 700]) setTimeout(() => !touched && !modalOpen() && view === "week" && showsToday() && render("now"), ms);
 })();

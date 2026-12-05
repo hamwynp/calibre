@@ -20,6 +20,8 @@ const COMMON: Row[] = [
   ["v", "Choose which calendars to show"],
   ["b", "Show / hide the sidebar"],
   ["a", "Add an event"],
+  ["A", "Quick add from one line (\"lunch fri 1pm #work\")"],
+  ["/", "Search events"],
   ["g", "Go to a date"],
   ["Click", "An event's details (join, answer, edit...)"],
   ["Right-click", "Edit / Duplicate / Delete an event"],

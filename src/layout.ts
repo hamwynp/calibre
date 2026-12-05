@@ -1,5 +1,5 @@
 import type { CalEvent, Task } from "./types";
-import { addDays, hoursOf, startOfDay } from "./dates";
+import { addDays, fmtTime, hoursOf, sameDay, startOfDay } from "./dates";
 import { ballRank, taskColor } from "./tasks";
 
 /** One thing drawn on the time grid: a timed event or a task with a due time. */
@@ -28,6 +28,9 @@ export interface StripItem {
 }
 
 
+/** Shown like an all-day event: all-day, or timed and 24 hours or longer (a trip, a conference). */
+export const inStrip = (ev: CalEvent): boolean => ev.allDay || ev.end.getTime() - ev.start.getTime() >= 86_400_000;
+
 const isDateOnly = (d: Date): boolean => d.getHours() === 0 && d.getMinutes() === 0;
 
 export function timedItems(
@@ -43,7 +46,7 @@ export function timedItems(
   const dayEnd = addDays(dayStart, 1);
   const items: TimedItem[] = [];
   for (const ev of events) {
-    if (ev.allDay || ev.end <= dayStart || ev.start >= dayEnd) continue;
+    if (inStrip(ev) || ev.end <= dayStart || ev.start >= dayEnd) continue;
     const s = ev.start < dayStart ? 0 : hoursOf(ev.start);
     const e = ev.end >= dayEnd ? 24 : hoursOf(ev.end);
     items.push({ kind: "ev", title: ev.title, sub: `${fmt(ev.start)} – ${fmt(ev.end)}`, color: colorOf(ev), recurring: !!ev.recurring, s, e: Math.max(e, s + minLen), lane: 0, lanes: 1, ev });
@@ -91,7 +94,10 @@ export function stripItems(events: CalEvent[], tasks: Task[], day: Date, colorOf
   const d = startOfDay(day);
   const out: StripItem[] = [];
   for (const ev of events) {
-    if (ev.allDay && ev.start <= d && ev.end > d) out.push({ kind: "ev", title: ev.title, color: colorOf(ev), recurring: !!ev.recurring, rank: 0, ev });
+    if (!inStrip(ev) || !(ev.start < addDays(d, 1) && ev.end > d)) continue;
+    // a long timed event says when it starts and ends on those days
+    const title = ev.allDay ? ev.title : sameDay(ev.start, d) ? `${fmtTime(ev.start)} ${ev.title}` : sameDay(ev.end, d) ? `${ev.title} (until ${fmtTime(ev.end)})` : ev.title;
+    out.push({ kind: "ev", title, color: colorOf(ev), recurring: !!ev.recurring, rank: 0, ev });
   }
   for (const t of tasks) {
     if (t.due && isDateOnly(t.due) && startOfDay(t.due).getTime() === d.getTime())

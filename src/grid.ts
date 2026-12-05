@@ -197,7 +197,7 @@ export function renderGrid(ctx: GridCtx): number {
   for (const d of days) {
     const col = el("div", "col" + (sameDay(d, now) ? " today" : ""));
     for (const it of timedItems(events, tasks, d, colorOf, fmtTime, 22 / HOUR)) {
-      const b = el("div", "ev" + (it.kind === "task" ? " tk" : "") + (it.ev && cursor && navKey(it.ev, d) === cursor ? " kcur" : ""));
+      const b = el("div", "ev" + (it.kind === "task" ? " tk" : "") + (it.ev?.transparent ? " free" : "") + (it.ev?.pending ? " pending" : "") + (it.ev && cursor && navKey(it.ev, d) === cursor ? " kcur" : ""));
       b.style.top = it.s * HOUR + "px";
       b.style.height = (it.kind === "task" ? 20 : Math.max(20, (it.e - it.s) * HOUR - 2)) + "px";
       b.style.left = `calc(${(it.lane / it.lanes) * 100}% + 2px)`;

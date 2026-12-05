@@ -114,8 +114,41 @@
         </div>
         <ul class="options" id="f-rep-list" hidden></ul>
         <label class="row" id="f-until-row" hidden><span>Until</span><input id="f-until" /></label>
+        <label class="row"><span>Where</span><input id="f-loc" placeholder="Location (optional)" /></label>
+        <div class="row">
+          <span>Color</span>
+          <div class="select" id="f-color" tabindex="0"><span id="f-color-name"></span><i id="f-color-caret">▾</i></div>
+        </div>
+        <ul class="options" id="f-color-list" hidden></ul>
+        <div class="row">
+          <span>Show as</span>
+          <div class="select" id="f-busy" tabindex="0"><span id="f-busy-name"></span><i id="f-busy-caret">▾</i></div>
+        </div>
+        <ul class="options" id="f-busy-list" hidden></ul>
+        <div class="row">
+          <span>Remind</span>
+          <div class="select" id="f-rem" tabindex="0"><span id="f-rem-name"></span><i id="f-rem-caret">▾</i></div>
+        </div>
+        <ul class="options" id="f-rem-list" hidden></ul>
+        <label class="row top"><span>Notes</span><textarea id="f-notes" rows="2" placeholder="Shift+Enter for a new line"></textarea></label>
         <p class="status" id="f-status"></p>
       </form>
+    </div>
+
+    <div class="overlay top" id="search" hidden>
+      <div class="card palette">
+        <input id="search-input" placeholder="Search events: title, place, notes" autocomplete="off" spellcheck="false" />
+        <div class="plist" id="search-list"></div>
+        <p class="status" id="search-status"></p>
+      </div>
+    </div>
+
+    <div class="overlay top" id="quick" hidden>
+      <div class="card palette">
+        <input id="quick-input" placeholder="Quick add: Lunch with Sam fri 1pm for 2h #personal" autocomplete="off" spellcheck="false" />
+        <div class="plist" id="quick-list"></div>
+        <p class="status" id="quick-status"></p>
+      </div>
     </div>
 
     <div class="help" id="help" hidden></div>

@@ -44,3 +44,23 @@ describe("shortcuts on other keyboard layouts", () => {
     expect(keyOf({ key: "Enter", code: "Enter", shiftKey: false })).toBe("Enter");
   });
 });
+
+import { stripItems, timedItems } from "../src/layout";
+
+describe("long timed events", () => {
+  const trip = { id: "t", title: "Trip", calendarId: "c", start: new Date(2026, 11, 4, 18), end: new Date(2026, 11, 6, 12), allDay: false };
+  const fmt = () => "";
+  it("go in the all-day strip of every day they cover, not on the grid", () => {
+    for (const d of [4, 5, 6]) {
+      expect(stripItems([trip], [], new Date(2026, 11, d), () => "#fff")).toHaveLength(1);
+      expect(timedItems([trip], [], new Date(2026, 11, d), () => "#fff", fmt, 0.5)).toHaveLength(0);
+    }
+    expect(stripItems([trip], [], new Date(2026, 11, 7), () => "#fff")).toHaveLength(0);
+    expect(stripItems([trip], [], new Date(2026, 11, 4), () => "#fff")[0]!.title).toBe("6pm Trip");
+  });
+  it("leave shorter overnight events on the grid", () => {
+    const night = { ...trip, end: new Date(2026, 11, 5, 2) };
+    expect(stripItems([night], [], new Date(2026, 11, 4), () => "#fff")).toHaveLength(0);
+    expect(timedItems([night], [], new Date(2026, 11, 5), () => "#fff", fmt, 0.5)).toHaveLength(1);
+  });
+});

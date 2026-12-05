@@ -62,3 +62,23 @@ describe("quick add", () => {
     expect(q("Holiday tomorrow 3pm all day").allDay).toBe(true);
   });
 });
+
+import { findCalendar, rankResults } from "../src/palette";
+
+describe("quick add calendar and search order", () => {
+  const cals = [
+    { id: "1", name: "Personal", color: "", writable: true },
+    { id: "2", name: "University", color: "", writable: true },
+    { id: "3", name: "Uni clubs", color: "", writable: true },
+  ];
+  it("finds a calendar by its name, its start, or a part of it", () => {
+    expect(findCalendar(cals, "uni")?.id).toBe("2");
+    expect(findCalendar(cals, "uni-clubs")?.id).toBe("3");
+    expect(findCalendar(cals, "sonal")?.id).toBe("1");
+    expect(findCalendar(cals, "work")).toBeUndefined();
+  });
+  it("lists upcoming results first, then past ones from the latest", () => {
+    const ev = (id: string, d: number) => ({ id, title: id, calendarId: "1", start: new Date(2026, 11, d, 9), end: new Date(2026, 11, d, 10), allDay: false });
+    expect(rankResults([ev("old", 1), ev("soon", 6), ev("later", 9), ev("recent", 4)], now).map((e) => e.id)).toEqual(["soon", "later", "recent", "old"]);
+  });
+});
