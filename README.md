@@ -187,6 +187,11 @@ view or theme, which is handy for screenshots.
 
 See **[docs/PLAN.md](docs/PLAN.md)**.
 
+## Website
+
+The homepage and privacy policy ([hamwynp.github.io/calibre](https://hamwynp.github.io/calibre/)) are in
+`docs/site/`. Getting the Google client verified: [docs/VERIFICATION.md](docs/VERIFICATION.md).
+
 ## Contributing
 
 Issues and pull requests are welcome. Please run the checks above before opening a PR, and keep
