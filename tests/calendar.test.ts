@@ -5,6 +5,7 @@ import { parseRRule, toRRule } from "../src/recurrence";
 import { clockOf, lengthOf, slotFromDrag, snapMinutes } from "../src/dragcreate";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/store";
 import { fmtKey } from "../src/dates";
+import { asTaskEvent } from "../src/tasks";
 
 describe("Shamsi dates", () => {
   it("agrees with the platform's Persian calendar from 2000 to 2060", () => {
@@ -106,5 +107,26 @@ describe("reminders", () => {
   it("name the next event for the tray", () => {
     expect(nextLine([ev("Standup", 15), ev("Lunch", 13)], new Set(), new Date(t(14)))).toBe("Next: Standup · 3pm");
     expect(nextLine([], new Set(), new Date(t(14)))).toBe("Nothing coming up");
+  });
+});
+
+describe("synced task copies", () => {
+  const tasks = [
+    { id: "1", title: "ml hw3", due: new Date(2026, 11, 11), priority: "H" as const },
+    { id: "2", title: "call", due: new Date(2026, 11, 11, 15), priority: "" as const },
+  ];
+  const ev = (title: string, start: Date, end: Date, allDay: boolean, calendarId = "t") => ({ id: "e", calendarId, title, start, end, allDay });
+  const day = ev("ml hw3", new Date(2026, 11, 11), new Date(2026, 11, 12), true);
+  it("are dropped while the task is pending, only in the Tasks calendar and on its deadline", () => {
+    expect(asTaskEvent(day, "t", tasks)).toBeNull();
+    expect(asTaskEvent(ev("call", new Date(2026, 11, 11, 14, 30), new Date(2026, 11, 11, 15), false), "t", tasks)).toBeNull();
+    expect(asTaskEvent({ ...day, calendarId: "other" }, "t", tasks)).toMatchObject({ calendarId: "other" });
+    const otherDay = ev("ml hw3", new Date(2026, 11, 12), new Date(2026, 11, 13), true);
+    expect(asTaskEvent(otherDay, "t", tasks)).toBe(otherDay);
+  });
+  it("are removed once the task is finished (struck through by the sync)", () => {
+    const struck = { ...day, title: [..."ml hw3"].map((c) => c + "\u0336").join("") };
+    expect(asTaskEvent(struck, "t", [])).toBeNull();
+    expect(asTaskEvent({ ...struck, calendarId: "other" }, "t", [])).toMatchObject({ calendarId: "other" });
   });
 });

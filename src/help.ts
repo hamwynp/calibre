@@ -8,12 +8,12 @@ interface Section {
 
 /** The Tab cursor keys (week, day, month). */
 const EVENT_KEYS: Row[] = [
-  ["Tab · Shift+Tab", "Select next / previous event"],
+  ["Tab · Shift+Tab", "Next / previous event, starting at the day cursor"],
   ["Space · o", "Details of the selected event"],
   ["e · Enter", "Edit the selected event"],
   ["y", "Duplicate it (opens the add form, filled in)"],
   ["x · Delete", "Delete it (asks first)"],
-  ["Esc", "Clear the selection"],
+  ["Esc", "Hide the event / day cursor"],
 ];
 
 const COMMON: Row[] = [
@@ -35,11 +35,12 @@ const HELP: Record<HelpContext, Section[]> = {
     {
       title: "Week",
       rows: [
-        ["h \u00b7 \u2190", "Previous week"],
-        ["l \u00b7 \u2192", "Next week"],
+        ["h l \u00b7 \u2190 \u2192", "Select the previous / next day"],
+        ["j k \u00b7 \u2193 \u2191", "Scroll"],
+        ["a", "Add an event on the selected day"],
+        ["Enter", "Open the selected day (or edit the event)"],
+        ["H \u00b7 L", "Previous / next week"],
         ["t", "Jump to today"],
-        ["j \u00b7 \u2193", "Scroll down"],
-        ["k \u00b7 \u2191", "Scroll up"],
         ["J", "Scroll to the bottom"],
         ["K", "Scroll to the top (all-day items)"],
         ["- \u00b7 =", "Zoom out / in"],
@@ -58,10 +59,9 @@ const HELP: Record<HelpContext, Section[]> = {
     {
       title: "Day",
       rows: [
-        ["h \u00b7 \u2190", "Previous day"],
-        ["l \u00b7 \u2192", "Next day"],
-        ["t", "Jump to today"],
         ["j k \u00b7 \u2193 \u2191", "Scroll"],
+        ["H \u00b7 L", "Previous / next day"],
+        ["t", "Jump to today"],
         ["J \u00b7 K", "Bottom / top (all-day items)"],
         ["- \u00b7 =", "Zoom out / in"],
         ["0", "Reset zoom"],
@@ -79,11 +79,10 @@ const HELP: Record<HelpContext, Section[]> = {
     {
       title: "Month",
       rows: [
-        ["h", "Previous month"],
-        ["l", "Next month"],
+        ["h l \u00b7 \u2190 \u2192", "Select the previous / next day"],
+        ["j k \u00b7 \u2193 \u2191", "Select the week below / above"],
+        ["H \u00b7 L", "Previous / next month"],
         ["t \u00b7 0", "Today"],
-        ["\u2190 \u2192 \u00b7 H L", "Select previous / next day"],
-        ["\u2191 \u2193 \u00b7 k j", "Select the week above / below"],
         ["Enter", "Open the selected day (or event)"],
         ["d", "Day view of the selection"],
         ["w \u00b7 m", "Week view"],

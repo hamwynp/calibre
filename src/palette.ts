@@ -168,6 +168,10 @@ export interface QuickDeps {
   /** The calendar new events go to unless "#name" says otherwise. */
   defaultCalendar: () => Calendar | undefined;
   create: (ev: NewEvent) => Promise<void>;
+  /** As in the form: header label while saving, and what to do when it fails. */
+  saving: (label: string) => () => void;
+  canReopen: () => boolean;
+  notify: (message: string) => void;
 }
 
 /** The calendar a "#name" means: an exact name, else the first that starts with it, else one containing it. */
@@ -183,7 +187,6 @@ export function findCalendar(cals: Calendar[], q: string): Calendar | undefined 
  */
 export function createQuickAdd(deps: QuickDeps): { open: () => void; isOpen: () => boolean } {
   const b = box("quick");
-  let busy = false;
 
   function understood(): { ev: NewEvent | null; text: string; err: string } {
     const line = b.input.value.trim();
@@ -216,20 +219,25 @@ export function createQuickAdd(deps: QuickDeps): { open: () => void; isOpen: () 
     b.status.textContent = u.err || (u.text ? "Enter adds it" : "e.g. Lunch with Sam fri 1pm for 2h #personal  ·  Standup every weekday 9:30am");
   }
 
+  /** Close at once and add behind it; if that fails, come back with the line and the reason. */
   async function submit(): Promise<void> {
     const u = understood();
-    if (!u.ev || busy) return show();
-    busy = true;
-    b.status.classList.remove("err");
-    b.status.textContent = "Adding…";
+    if (!u.ev || !b.isOpen()) return show();
+    const line = b.input.value;
+    b.close();
+    const done = deps.saving("Adding…");
     try {
       await deps.create(u.ev);
-      b.close();
     } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (!deps.canReopen()) return deps.notify(`"${line}" was not added: ${message}`);
+      b.open();
+      b.input.value = line;
+      show();
       b.status.classList.add("err");
-      b.status.textContent = e instanceof Error ? e.message : String(e);
+      b.status.textContent = message;
     } finally {
-      busy = false;
+      done();
     }
   }
 

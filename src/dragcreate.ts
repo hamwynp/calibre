@@ -33,29 +33,32 @@ let active = false;
 /** True while the mouse is dragging out a new event (re-rendering would cut the drag off). */
 export const dragging = (): boolean => active;
 
-/** Follow the mouse from `down` until release; Esc or leaving the window cancels. */
-export function track(down: MouseEvent, move: (e: MouseEvent) => void, done: (e: MouseEvent) => void, cleanup: () => void): void {
+/**
+ * Follow the mouse from `down` until release; Esc or leaving the window cancels. `cleanup` runs
+ * either way, before `done`, and is told whether the drag was cancelled.
+ */
+export function track(down: MouseEvent, move: (e: MouseEvent) => void, done: (e: MouseEvent) => void, cleanup: (cancelled: boolean) => void): void {
   if (down.button !== 0 || active) return;
   down.preventDefault(); // no text selection while dragging
   active = true;
   const stop = new AbortController();
   const opts = { capture: true, signal: stop.signal };
-  const end = () => {
+  const end = (cancelled: boolean) => {
     stop.abort();
     active = false;
-    cleanup();
+    cleanup(cancelled);
   };
   document.addEventListener(
     "mousemove",
     // no button held any more: the release happened somewhere we didn't hear about it
-    (e) => (e.buttons === 0 ? end() : move(e)),
+    (e) => (e.buttons === 0 ? end(true) : move(e)),
     opts,
   );
   document.addEventListener(
     "mouseup",
     (e) => {
       if (e.button !== 0) return;
-      end();
+      end(false);
       done(e);
     },
     opts,
@@ -63,13 +66,13 @@ export function track(down: MouseEvent, move: (e: MouseEvent) => void, done: (e:
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.key === "Escape") end();
+      if (e.key === "Escape") end(true);
       e.preventDefault();
       e.stopPropagation();
     },
     opts,
   );
-  window.addEventListener("blur", end, { signal: stop.signal });
+  window.addEventListener("blur", () => end(true), { signal: stop.signal });
   move(down);
 }
 
@@ -150,6 +153,7 @@ export function dragEvent(
     const home = box.parentElement!;
     const small = box.querySelector("small");
     const text0 = small?.textContent ?? "";
+    const title0 = box.title;
     let moved = false;
     let d: EventDrag = { minutes: 0, days: 0, resize };
     const colAt = (x: number): number => {
@@ -182,17 +186,16 @@ export function dragEvent(
         if (d.minutes || d.days) done(d);
         else undo();
       },
-      () => {},
+      // Esc, or the window lost focus mid-drag: put it back
+      (cancelled) => cancelled && moved && undo(),
     );
-    const undo = () => {
+    function undo(): void {
       box.style.top = top0 + "px";
       box.style.height = h0 + "px";
       if (box.parentElement !== home) home.append(box);
       if (small) small.textContent = text0;
+      box.title = title0;
       box.classList.remove("dragging");
-    };
-    // Esc / leaving the window: put it back
-    const cancel = (e: KeyboardEvent) => e.key === "Escape" && moved && undo();
-    document.addEventListener("keydown", cancel, { capture: true, once: true });
+    }
   });
 }

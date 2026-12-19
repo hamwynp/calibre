@@ -81,10 +81,10 @@ input { user-select: text; }
 .inner { position: relative; }
 
 .strip { position: relative; }
-.strip .lbl { color: var(--sub); font-size: 9px; text-align: right; padding: 4px 6px 0 0; }
+.strip .lbl { color: var(--sub); font-size: 10px; text-align: right; padding: 4px 6px 0 0; }
 .strip .sc { padding: 3px 2px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.chip { height: 17px; border-radius: 5px; padding: 0 5px; font-size: 9.5px; line-height: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-color); }
-.more { height: 17px; padding-left: 5px; font-size: 9.5px; line-height: 17px; color: var(--sub); }
+.chip { height: 17px; border-radius: 5px; padding: 0 5px; font-size: 10.5px; line-height: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--on-color); }
+.more { height: 17px; padding-left: 5px; font-size: 10.5px; line-height: 17px; color: var(--sub); }
 .more.link { cursor: pointer; border-radius: 5px; }
 .more.link:hover { color: var(--accent); background: var(--hover); }
 
@@ -92,7 +92,7 @@ input { user-select: text; }
 .hours .glabels { position: relative; }
 .hl { position: absolute; left: 0; right: 0; height: 1px; background: var(--line); }
 .hl.half { left: var(--gutter); background: none; border-top: 1px dashed color-mix(in srgb, var(--text) 5%, transparent); }
-.hlab { position: absolute; right: 8px; transform: translateY(-50%); font-size: 9.5px; color: var(--sub); }
+.hlab { position: absolute; right: 8px; transform: translateY(-50%); font-size: 10.5px; color: var(--sub); }
 .col { position: relative; border-left: 1px solid color-mix(in srgb, var(--text) 6%, transparent); min-width: 0; }
 .col.today { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 
@@ -100,13 +100,13 @@ input { user-select: text; }
 .ev:not(.tk):hover { filter: brightness(1.12); }
 :root[data-theme="light"] .ev:not(.tk):hover { filter: brightness(0.97); }
 .ev b { display: block; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ev small { display: block; font-size: 9.5px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ev small { display: block; font-size: 10.5px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .now { position: absolute; left: 0; right: 0; height: 2px; background: var(--red); pointer-events: none; z-index: 3; }
 .now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
-.nowlab { position: absolute; right: 4px; transform: translateY(-50%); z-index: 4; padding: 1px 5px; border-radius: 6px; background: var(--red); color: var(--on-accent); font-size: 9.5px; font-weight: 700; line-height: 13px; }
+.nowlab { position: absolute; right: 2px; transform: translateY(-50%); z-index: 4; padding: 1px 3px; border-radius: 6px; background: var(--red); color: var(--on-accent); font-size: 10.5px; font-weight: 700; line-height: 13px; }
 
-.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 10; animation: fade 0.12s ease-out; }
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.5); z-index: 10; /* no backdrop blur: it re-blurs the whole window every frame */ animation: fade 0.12s ease-out; }
 .overlay > .card { animation: pop 0.14s ease-out; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
@@ -181,12 +181,12 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .mstack.today { background: color-mix(in srgb, var(--accent) 18%, transparent); border-color: var(--accent); color: var(--accent); }
 .mnum { font-size: 14px; font-weight: 500; line-height: 1.2; }
 .mstack.today .mnum { font-weight: 700; }
-.msham { font-size: 9px; color: var(--sub); line-height: 1.2; }
+.msham { font-size: 10px; color: var(--sub); line-height: 1.2; }
 .mevs { align-self: stretch; display: flex; flex-direction: column; gap: 2px; padding: 3px 3px; min-height: 0; overflow: visible; }
-.mev { flex: none; height: 13px; line-height: 13px; border-radius: 4px; padding: 0 4px; font-size: 9.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid transparent; cursor: pointer; }
+.mev { flex: none; height: 13px; line-height: 13px; border-radius: 4px; padding: 0 4px; font-size: 10.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-left: 2px solid transparent; cursor: pointer; }
 .mev.allday { color: var(--on-color); border-left: 0; padding-left: 5px; }
-.mev small { font-size: 8.5px; font-weight: 500; color: var(--sub); margin-right: 4px; }
-.mmore { flex: none; height: 13px; line-height: 13px; font-size: 9px; color: var(--sub); padding-left: 5px; }
+.mev small { font-size: 10px; font-weight: 500; color: var(--sub); margin-right: 4px; }
+.mmore { flex: none; height: 13px; line-height: 13px; font-size: 10px; color: var(--sub); padding-left: 5px; }
 
 /* list view */
 .listview { flex: 1; overflow-y: auto; padding: 0 0 16px; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
@@ -216,15 +216,15 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .mini-head button:hover, .sec-head button:hover { background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text); }
 .mini { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 1px; margin-top: 6px; }
 .mini .dow { text-align: center; font-size: 10px; color: var(--sub); padding: 3px 0; }
-.mini .d { height: 28px; display: grid; place-items: center; font-size: 11px; cursor: pointer; position: relative; }
-.mini .d span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; }
+.mini .d { height: 34px; display: grid; justify-items: center; align-content: start; font-size: 11px; cursor: pointer; position: relative; }
+.mini .d span { width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; }
 .mini .d:hover span { background: color-mix(in srgb, var(--text) 10%, transparent); }
 .mini .d.out { color: var(--sub); opacity: 0.55; }
 .mini .d.sel span { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent); font-weight: 600; }
 .mini .d.today span { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .sec-head { display: flex; align-items: center; gap: 4px; padding: 0 2px; cursor: pointer; user-select: none; }
 .sec-head b { flex: 1; font-size: 12px; font-weight: 600; }
-.sec-head i { font-style: normal; font-size: 9px; color: var(--sub); width: 12px; }
+.sec-head i { font-style: normal; font-size: 10px; color: var(--sub); width: 12px; }
 .sec-body { margin-top: 6px; display: flex; flex-direction: column; gap: 1px; }
 .sec-note { padding: 4px 6px 4px 18px; font-size: 11px; color: var(--sub); }
 .cal-row { display: flex; align-items: center; gap: 10px; padding: 5px 6px; border-radius: 8px; cursor: pointer; font-size: 12.5px; }
@@ -263,10 +263,10 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .switch i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left 0.12s; }
 .switch.on { background: var(--accent); }
 .switch.on i { left: 16px; }
-.dh .dsh { display: block; font-size: 9px; color: var(--sub); line-height: 1.2; margin-top: 1px; }
+.dh .dsh { display: block; font-size: 10px; color: var(--sub); line-height: 1.2; margin-top: 1px; }
 .dh.today .dsh { color: var(--accent); }
 .mini-head b small { display: block; margin-top: 1px; font-size: 10px; font-weight: 400; color: var(--accent); }
-.mini .d sup { position: absolute; right: 1px; bottom: 0; font-size: 7px; line-height: 1; color: var(--sub); pointer-events: none; }
+.mini .d sup { position: absolute; left: 0; right: 0; top: 19px; text-align: center; font-size: 9px; line-height: 1; color: var(--sub); pointer-events: none; }
 
 /* right-click menu */
 .ctxmenu { position: fixed; z-index: 30; min-width: 170px; padding: 5px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 36px var(--shadow); display: flex; flex-direction: column; }
@@ -295,6 +295,8 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .sc.picking { background: color-mix(in srgb, var(--accent) 22%, transparent); }
 
 /* the selected day in the month view (arrow keys) */
+.dh.picked { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 8px; color: var(--accent); }
+.col.picked, .sc.picked { background: color-mix(in srgb, var(--accent) 11%, transparent); }
 .mc.picked { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 70%, transparent); background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
 
 .choice { flex: none; font-size: 12px; color: var(--accent); white-space: nowrap; }
@@ -341,7 +343,7 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .dt-guests { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
 .dt-sum { color: var(--sub); font-size: 11px; }
 .dt-guest { display: flex; align-items: center; gap: 8px; }
-.dt-guest i { width: 15px; height: 15px; flex: none; display: grid; place-items: center; border-radius: 50%; font-style: normal; font-size: 9px; font-weight: 700; background: var(--card); color: var(--sub); }
+.dt-guest i { width: 15px; height: 15px; flex: none; display: grid; place-items: center; border-radius: 50%; font-style: normal; font-size: 10px; font-weight: 700; background: var(--card); color: var(--sub); }
 .dt-guest.r-accepted i { background: color-mix(in srgb, var(--prio-l) 25%, transparent); color: var(--prio-l); }
 .dt-guest.r-declined i { background: color-mix(in srgb, var(--red) 25%, transparent); color: var(--red); }
 .dt-guest.r-tentative i { background: color-mix(in srgb, var(--prio-m) 25%, transparent); color: var(--prio-m); }
@@ -351,7 +353,7 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .dt-foot { margin-top: 4px; padding-top: 9px; border-top: 1px solid var(--border); }
 .pb { height: 28px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
 .pb:hover { background: color-mix(in srgb, var(--text) 6%, var(--card)); }
-.pb kbd { font-size: 9.5px; padding: 2px 4px; opacity: 0.55; }
+.pb kbd { font-size: 10.5px; padding: 2px 4px; opacity: 0.55; }
 .pb.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .pb.on { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--card)); font-weight: 600; }
 .pb.danger:hover { border-color: var(--red); color: var(--red); }
@@ -381,3 +383,4 @@ kbd { font: 600 10.5px/1 ui-monospace, "SF Mono", "JetBrains Mono", monospace; b
 .ev.movable { cursor: grab; }
 .ev.movable::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 6px; cursor: ns-resize; }
 .ev.dragging { cursor: grabbing; z-index: 6; box-shadow: 0 8px 24px var(--shadow); filter: brightness(1.15); }
+

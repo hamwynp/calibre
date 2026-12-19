@@ -1,0 +1,77 @@
+// calibre: the window. Every key reaches Rust through S.key / S.overlay-key; Rust fills S.
+
+import { Theme, S } from "theme.slint";
+import { Header, Sidebar, GridView, MonthView, ListView } from "views.slint";
+import { FormDialog, DetailsCard, SearchDialog, QuickDialog, SettingsDialog, PickerDialog, GotoDialog, ConfirmDialog, SigninDialog, HelpDialog, ContextMenu } from "dialogs.slint";
+
+export { Theme, S }
+
+export component AppWindow inherits Window {
+    title: "calibre";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 640px;
+    min-height: 420px;
+    background: Theme.bg;
+    default-font-size: 13px;
+    // Rust bumps these to move the keyboard focus
+    in property <int> focus-seq;
+    in property <string> focus-to;
+    in property <int> form-field;
+    in property <bool> details-anchored;
+    changed focus-seq => {
+        if focus-to == "root" { root-fs.focus(); }
+    }
+
+    forward-focus: root-fs;
+    root-fs := FocusScope {
+        key-pressed(e) => {
+            if S.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) { return accept; }
+            return reject;
+        }
+        HorizontalLayout {
+            if S.sidebar: Sidebar { }
+            VerticalLayout {
+                padding: 14px;
+                padding-bottom: 0;
+                Header { }
+                if S.view == 0 || S.view == 1: GridView { vertical-stretch: 1; }
+                if S.view == 2: MonthView { vertical-stretch: 1; }
+                if S.view == 3: ListView { vertical-stretch: 1; }
+            }
+        }
+    }
+    if S.loading: Rectangle {
+        y: 70px;
+        height: 30px;
+        Text {
+            text: "Loading your calendar…";
+            color: Theme.sub;
+            font-size: 12px;
+        }
+    }
+
+    if S.details-open: DetailsCard { anchored: root.details-anchored; }
+    if S.menu-open: ContextMenu { }
+    if S.form-open: form := FormDialog {
+        property <int> seq: root.focus-seq;
+        changed seq => { if root.focus-to == "form" { self.focus-field(root.form-field); } }
+        init => { self.focus-field(root.form-field); }
+    }
+    if S.search-open: SearchDialog {
+        init => { self.focus-input(); }
+    }
+    if S.quick-open: QuickDialog {
+        property <int> seq: root.focus-seq;
+        changed seq => { if root.focus-to == "quick" { self.focus-input(); } }
+        init => { self.focus-input(); }
+    }
+    if S.goto-open: GotoDialog {
+        init => { self.focus-input(); }
+    }
+    if S.settings-open: SettingsDialog { }
+    if S.picker-open: PickerDialog { }
+    if S.signin-open: SigninDialog { }
+    if S.confirm-open: ConfirmDialog { }
+    if S.help-open: HelpDialog { }
+}

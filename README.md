@@ -69,21 +69,18 @@ from the keyboard, and talks to the Google Calendar API directly, with no server
 
 ## Getting started
 
-Installers for Linux, macOS and Windows are on the [releases page](https://github.com/hamwynp/calibre/releases)
-when one is published; installed apps update themselves. Or build it from source (a few minutes the first time):
+calibre is a native Rust app with a [Slint](https://slint.dev) interface: no web view, drawn
+on the GPU (Skia), so it stays smooth on high-refresh screens even in power-saver mode.
 
-**Requirements:** Node 22.12+, Rust 1.88+, on Linux also `libdbus-1-dev` and `libayatana-appindicator3-dev`,, and
-[Tauri's system dependencies](https://tauri.app/start/prerequisites/) for your OS.
+**Requirements:** Rust 1.88+; on Linux also `libdbus-1-dev`, `libxkbcommon-dev`,
+`libfontconfig-dev` and `libgtk-3-dev` (for the tray icon).
 
 ```sh
 git clone https://github.com/hamwynp/calibre.git
 cd calibre
-npm install
-npm run tauri dev      # run the desktop app
+cargo run --release --manifest-path app/Cargo.toml             # the app
+cargo run --release --manifest-path app/Cargo.toml -- --demo   # made-up events, no account
 ```
-
-To try the interface without a Google account, run `npm run dev` and open
-<http://127.0.0.1:1420>. It runs on built-in demo data.
 
 ### Connect Google Calendar
 
@@ -97,9 +94,12 @@ console). Follow **[docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md)**, then press
 scripts/install-local.sh   # builds, then installs to ~/.local/bin with a desktop entry and icon
 ```
 
-On any OS, `npm run tauri build` makes installers (`.deb`/`.rpm`/AppImage, `.dmg`, `.msi`)
-under `src-tauri/target/release/bundle/`. Pushing a `v*` tag builds all three platforms in CI
-and drafts a GitHub release with signed update files; publishing it ships the update.
+`calibre --quick-add` opens quick add in the running app (or starts it). The built-in global
+shortcut can't work on Wayland, so bind that command in your compositor instead, e.g. for Hyprland:
+
+```
+bind = CTRL ALT, C, exec, calibre --quick-add
+```
 
 ## Keyboard shortcuts
 
@@ -108,7 +108,7 @@ Press `Ctrl+/` anywhere in the app for the full list for that screen.
 | Everywhere | |
 | --- | --- |
 | `w` `d` `m` `s` | Week, day, month, list (schedule) view |
-| `h` / `l` (or `←` / `→`) | Previous / next week, day or month |
+| `H` / `L` | Previous / next week, day or month |
 | `t` | Today |
 | `a` | Add an event |
 | `A` | Quick add from one line |
@@ -127,9 +127,11 @@ Press `Ctrl+/` anywhere in the app for the full list for that screen.
 | `e` or `Enter` | Edit the selected event |
 | `y` | Duplicate it |
 | `x` or `Delete` | Delete it (asks first; for repeating events, this one or the series) |
-| `j` / `k`, `J` / `K` | Scroll, or jump to the bottom / top (week and day) |
+| `h` / `l` (or `←` / `→`) | Select the previous / next day (week and month) |
+| `j` / `k` (or `↓` / `↑`) | Scroll (week and day); select the week below / above (month) |
+| `J` / `K` | Jump to the bottom / top (week and day) |
 | `-` / `=`, `0` | Zoom the time grid out / in, reset |
-| arrows, `H` / `L`, `Enter` | Move the selected day, open it (month) |
+| `Enter` | Open the selected day (week and month) |
 
 | List | |
 | --- | --- |
@@ -147,41 +149,33 @@ New events are saved as a draft until they're added (`Ctrl+L` clears it).
 
 ## How it works
 
-calibre is a [Tauri 2](https://tauri.app) app: a small Rust core and a TypeScript UI
-(Vite, no framework) rendered by the system's own web view, so the app is under 10 MB
-rather than a bundled browser.
-
 ```
-src/                 TypeScript UI
-  main.ts            app state, keyboard, view switching
-  grid.ts month.ts list.ts sidebar.ts    the views
-  form.ts            add / edit / duplicate form
-  google.ts          Google provider: cache, background refresh, optimistic edits
-  demo.ts            offline demo provider (used in a plain browser)
-  dates.ts recurrence.ts jalali.ts       dates, repeat rules, Shamsi calendar
-src-tauri/src/
-  google.rs          OAuth sign-in (loopback + PKCE) and Google Calendar REST calls
-  tasks.rs           Taskwarrior export
-tests/               Vitest suites (Rust tests live next to the code)
+app/
+  ui/*.slint         the interface: theme, widgets, views (grid, month, list), dialogs
+  src/main.rs        start-up, single instance, wiring UI callbacks
+  src/app.rs         app state, keyboard, navigation
+  src/render.rs      turns state into what the views show
+  src/overlays.rs    form, details, search, quick add, settings, sign-in, menus, drag edits
+  src/provider.rs    Google provider: cache, background refresh, offline queue (and the demo)
+  src/google_api.rs  OAuth sign-in (loopback + PKCE) and Google Calendar REST calls
+  src/desktop.rs     tray, reminders, close-to-tray, global shortcut
+  src/dates.rs recurrence.rs jalali.rs quickadd.rs layout.rs tasks.rs store.rs
 ```
 
-The UI talks to calendars through a `CalendarProvider` interface (`src/types.ts`), so other
-backends (CalDAV, Outlook...) can be added beside Google.
+Settings, the offline cache and the sign-in live in the same places the earlier (Tauri) version
+used, so they carry over.
 
 ## Development
 
 ```sh
-npm test               # frontend tests (Vitest)
-npm run build          # type-check and build the UI (the Rust build embeds it)
-cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
+cd app
+cargo clippy --all-targets -- -D warnings && cargo test
+cargo run -- --screenshot shot.png --view month --theme light   # render offscreen to a PNG
 ```
 
-CI runs the same checks on every push, then builds on Linux, macOS and Windows.
-`scripts/build.sh` makes a quick optimized build in `releases/`, stamped with the git hash
-(shown at the bottom of the `Ctrl+/` help).
-
-In the browser demo, `?view=month` (or `week`, `day`, `list`) and `?theme=light` open a given
-view or theme, which is handy for screenshots.
+`--screenshot` also takes `--open form|details|search|quick|help|settings`, `--keys "a,T,Enter"`
+and `--drag x1,y1,x2,y2` to check a flow without opening a window.
+`scripts/build.sh` makes an optimized build in `releases/`, stamped with the git hash.
 
 ## Roadmap
 

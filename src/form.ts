@@ -75,6 +75,11 @@ export interface FormDeps {
   defaultDate: () => Date;
   /** An event was added or changed. */
   onCreated: () => void;
+  /** Show `label` in the header until the returned function is called. */
+  saving: (label: string) => () => void;
+  /** Nothing else has the keyboard, so a failed save may bring the form back. */
+  canReopen: () => boolean;
+  notify: (message: string) => void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -187,8 +192,8 @@ class Dropdown {
 
 /**
  * The event form: title / date / start / length / calendar / repeat / until.
- * Adding: the draft is saved on every edit and only cleared after the event is created (or with
- * Ctrl+L); it always starts at "Does not repeat" and on the calendar last added to.
+ * Adding: the draft is saved on every edit and cleared when you submit it (or with Ctrl+L), and
+ * put back if saving fails; it always starts at "Does not repeat" and on the calendar last added to.
  * Duplicating (y on an event): the add form prefilled with a copy of the event's details; it never
  * touches the saved draft.
  * From a slot (click or drag in the grid): the add form on that time; the draft is left alone.
@@ -218,7 +223,8 @@ export function initForm(deps: FormDeps): {
   const status = $<HTMLParagraphElement>("f-status");
 
   let draft = loadDraft();
-  let busy = false;
+  /** Counts the times the form was opened: a failed save only returns to an untouched form. */
+  let opened = 0;
   /** Set while editing an existing event. */
   let edit: { ev: CalEvent; src: EditSource; initialRep: number; initialUntil: string } | null = null;
   /** Editing a series whose rule calibre can't show: an extra "keep" entry is offered and preselected. */
@@ -300,6 +306,7 @@ export function initForm(deps: FormDeps): {
     }
     syncRows();
     setStatus("");
+    opened++;
     overlay.hidden = false;
     fTitle.focus();
   }
@@ -405,7 +412,6 @@ export function initForm(deps: FormDeps): {
   function close(): void {
     for (const d of [cal, rep, scope, color, busyDd, rem]) d.close();
     overlay.hidden = true;
-    busy = false;
     edit = null;
     transient = false;
   }
@@ -429,8 +435,42 @@ export function initForm(deps: FormDeps): {
     el.focus();
   }
 
+  /**
+   * Close the form at once and save behind it, with `label` in the header. If saving fails the
+   * form comes back as it was, with the reason.
+   */
+  async function inBackground(label: string, save: () => Promise<unknown>): Promise<void> {
+    const was = { edit, transient, draft: { ...draft }, opened };
+    const keptDraft = !edit && !transient;
+    if (keptDraft) {
+      draft = { ...EMPTY };
+      persist();
+    }
+    close();
+    const done = deps.saving(label);
+    try {
+      await save();
+      deps.onCreated();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (opened === was.opened && deps.canReopen()) {
+        ({ edit, transient, draft } = was);
+        persist();
+        overlay.hidden = false;
+        setStatus(message, true);
+        fTitle.focus();
+      } else {
+        // something else is on screen: say so, and keep a new event's draft if there is room
+        if (keptDraft && !loadDraft().title) saveDraft(was.draft);
+        deps.notify(`${was.draft.title || "The event"} was not saved: ${message}`);
+      }
+    } finally {
+      done();
+    }
+  }
+
   async function submit(): Promise<void> {
-    if (busy) return;
+    if (overlay.hidden) return;
     const title = fTitle.value.trim();
     if (!title) return fail("Give it a title", fTitle);
     const today = new Date();
@@ -473,45 +513,34 @@ export function initForm(deps: FormDeps): {
       end = new Date(start.getTime() + dur * 60_000);
     }
 
-    busy = true;
-    try {
-      if (edit) {
-        const e = edit;
-        // only send a repeat rule when it was actually changed: re-sending would drop the series' skipped dates
-        const changed = rep.idx !== e.initialRep || (rep.idx > 0 && rep.idx < KEEP && fUntil.value.trim() !== e.initialUntil);
-        const timesChanged = !filled || fDate.value !== filled.date || fStart.value !== filled.start || fLen.value !== filled.len;
-        const now = extrasNow();
-        const extras: EventExtras = {};
-        for (const k of Object.keys(now) as (keyof typeof now)[]) {
-          if (JSON.stringify(now[k]) !== JSON.stringify(initialExtras?.[k])) (extras as Record<string, unknown>)[k] = now[k];
-        }
-        const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, timesChanged, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep", extras };
-        setStatus("Saving...");
-        await deps.provider.updateEvent(e.ev, e.src, patch, e.src.series && scope.idx === 1 ? "all" : "one");
-      } else {
-        const x = extrasNow();
-        // only what was set: a new event otherwise follows its calendar's defaults
-        const ev: NewEvent = {
-          title, calendarId: calendar.id, start, end, allDay, recurrence,
-          ...(x.location ? { location: x.location } : {}),
-          ...(x.description ? { description: x.description } : {}),
-          ...(x.colorId ? { colorId: x.colorId } : {}),
-          ...(x.transparent ? { transparent: true } : {}),
-          ...(x.reminders ? { reminders: x.reminders } : {}),
-        };
-        setStatus(`Adding to ${calendar.name}...`);
+    if (edit) {
+      const e = edit;
+      // only send a repeat rule when it was actually changed: re-sending would drop the series' skipped dates
+      const changed = rep.idx !== e.initialRep || (rep.idx > 0 && rep.idx < KEEP && fUntil.value.trim() !== e.initialUntil);
+      const timesChanged = !filled || fDate.value !== filled.date || fStart.value !== filled.start || fLen.value !== filled.len;
+      const now = extrasNow();
+      const extras: EventExtras = {};
+      for (const k of Object.keys(now) as (keyof typeof now)[]) {
+        if (JSON.stringify(now[k]) !== JSON.stringify(initialExtras?.[k])) (extras as Record<string, unknown>)[k] = now[k];
+      }
+      const patch: EditPatch = { title, calendarId: calendar.id, start, end, allDay, timesChanged, recurrence: changed && !oneOfSeries() && rep.idx < KEEP ? { rec: recurrence ?? null } : "keep", extras };
+      const which = e.src.series && scope.idx === 1 ? "all" : "one";
+      await inBackground("Saving…", () => deps.provider.updateEvent(e.ev, e.src, patch, which));
+    } else {
+      const x = extrasNow();
+      // only what was set: a new event otherwise follows its calendar's defaults
+      const ev: NewEvent = {
+        title, calendarId: calendar.id, start, end, allDay, recurrence,
+        ...(x.location ? { location: x.location } : {}),
+        ...(x.description ? { description: x.description } : {}),
+        ...(x.colorId ? { colorId: x.colorId } : {}),
+        ...(x.transparent ? { transparent: true } : {}),
+        ...(x.reminders ? { reminders: x.reminders } : {}),
+      };
+      await inBackground(`Adding to ${calendar.name}…`, async () => {
         await deps.provider.createEvent(ev);
         saveLastCal(calendar.id);
-        if (!transient) {
-          draft = { ...EMPTY };
-          persist();
-        }
-      }
-      close();
-      deps.onCreated();
-    } catch (err) {
-      busy = false;
-      setStatus(err instanceof Error ? err.message : String(err), true);
+      });
     }
   }
 

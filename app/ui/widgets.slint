@@ -1,0 +1,395 @@
+// Small building blocks shared by the views and dialogs.
+
+import { Theme, S, Ball, Select } from "theme.slint";
+
+/// A header button (‹ Today › Day Week ...).
+export component Tb inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <length> font-size: 12px;
+    callback clicked;
+    height: 26px;
+    min-width: 26px;
+    border-radius: 7px;
+    background: on ? Theme.accent.with-alpha(0.18) : ta.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 9px;
+        padding-right: 9px;
+        Text {
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: on ? 600 : 400;
+            color: on ? Theme.accent : ta.has-hover ? Theme.text : Theme.sub;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// The rounded group around header buttons.
+export component TGroup inherits Rectangle {
+    background: Theme.panel;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 9px;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding: 2px;
+        spacing: 2px;
+        @children
+    }
+}
+
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    in property <float> dim: 1;
+    horizontal-stretch: 0;
+    background: Theme.card;
+    border-color: Theme.border;
+    border-width: 1px;
+    border-radius: 5px;
+    height: 18px;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 5px;
+        padding-right: 5px;
+        Text {
+            text: root.text;
+            font-size: 10.5px;
+            font-weight: 600;
+            color: Theme.text.with-alpha(root.dim);
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// A button in cards: plain, primary (1), danger (2) or "on" (3).
+export component PB inherits Rectangle {
+    in property <string> text;
+    in property <string> key;
+    in property <int> kind;
+    in property <length> h: 28px;
+    callback clicked;
+    height: h;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: kind == 1 ? Theme.accent : kind == 2 ? Theme.red : kind == 3 ? Theme.accent : ta.has-hover && kind == 4 ? Theme.red : Theme.border;
+    background: kind == 1 ? Theme.accent : kind == 2 ? Theme.red : kind == 3 ? Theme.accent.mix(Theme.card, 0.14) : ta.has-hover ? Theme.text.mix(Theme.card, 0.06) : Theme.card;
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: kind == 1 || kind == 2 || kind == 3 ? 600 : 400;
+            color: kind == 1 || kind == 2 ? Theme.on-accent : kind == 3 ? Theme.accent : ta.has-hover && kind == 4 ? Theme.red : Theme.text;
+            vertical-alignment: center;
+        }
+        if root.key != "": Kbd {
+            text: root.key;
+            dim: 0.55;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A labelled text field (the form, go to): label on the left, input on the right.
+export component Field inherits HorizontalLayout {
+    cross-axis-alignment: center;
+    in property <string> label;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    in property <bool> multiline;
+    out property <bool> focused: input.has-focus;
+    callback edited;
+    callback accepted;
+    public function focus-input() { input.focus(); }
+    spacing: 10px;
+    alignment: stretch;
+    Text {
+        width: 56px;
+        text: root.label;
+        font-size: 11px;
+        color: Theme.sub;
+        vertical-alignment: root.multiline ? top : center;
+    }
+    box := Rectangle {
+        min-height: root.multiline ? 52px : 30px;
+        horizontal-stretch: 1;
+        background: Theme.card;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : Theme.border;
+        clip: true;
+        Text {
+            x: 9px;
+            y: root.multiline ? 7px : (parent.height - self.height) / 2;
+            visible: input.text == "";
+            text: root.placeholder;
+            font-size: 11px;
+            color: Theme.faint;
+        }
+        input := TextInput {
+            x: 9px;
+            y: root.multiline ? 6px : (parent.height - self.height) / 2;
+            width: parent.width - 18px;
+            height: root.multiline ? parent.height - 12px : self.preferred-height;
+            font-size: 13px;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+            single-line: !root.multiline;
+            wrap: root.multiline ? word-wrap : no-wrap;
+            edited => { root.edited(); }
+            accepted => { root.accepted(); }
+        }
+    }
+}
+
+/// A keyboard-friendly select: the label shows the choice; its list is drawn by `SelectList`.
+export component SelectBox inherits HorizontalLayout {
+    cross-axis-alignment: center;
+    in property <string> label;
+    in property <Select> sel;
+    in property <int> index;
+    out property <bool> focused: fs.has-focus;
+    public function focus-box() { fs.focus(); }
+    spacing: 10px;
+    Text {
+        width: 56px;
+        text: root.label;
+        font-size: 11px;
+        color: Theme.sub;
+        vertical-alignment: center;
+    }
+    fs := FocusScope {
+        height: 30px;
+        horizontal-stretch: 1;
+        focus-changed-event => {
+            if !self.has-focus && root.sel.open { S.select-click(root.index, -2); }
+        }
+        Rectangle {
+            background: Theme.card;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: fs.has-focus ? Theme.accent : Theme.border;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 8px;
+                if root.sel.has-color: Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: root.sel.color;
+                }
+                Text {
+                    text: root.sel.label;
+                    font-size: 13px;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Text {
+                    text: "›";
+                    font-size: 15px;
+                    color: Theme.sub;
+                    vertical-alignment: center;
+                    transform-rotation: root.sel.open ? -90deg : 90deg;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                        fs.focus();
+                        S.select-click(root.index, -1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The open list of a SelectBox, under its row.
+export component SelectList inherits Rectangle {
+    in property <Select> sel;
+    in property <int> index;
+    visible: sel.open;
+    height: sel.open ? lay.preferred-height : 0;
+    VerticalLayout {
+        padding-left: 66px;
+        lay := Rectangle {
+            background: Theme.card;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: 8px;
+            height: col.preferred-height;
+            col := VerticalLayout {
+                padding: 4px;
+                for it[i] in root.sel.items: Rectangle {
+                    height: 26px;
+                    border-radius: 6px;
+                    background: i == root.sel.idx ? Theme.accent.with-alpha(0.22) : t.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        if it.has-color: Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            background: it.color;
+                        }
+                        Text {
+                            text: it.label;
+                            font-size: 13px;
+                            color: i == root.sel.idx ? Theme.accent : Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { S.select-click(root.index, i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A full-window dimmed backdrop with a card; clicking outside the card closes it.
+export component Modal inherits Rectangle {
+    in property <string> name;
+    in property <length> card-width: 420px;
+    in property <bool> top-aligned;
+    background: #00000080;
+    TouchArea {
+        clicked => { S.backdrop(root.name); }
+    }
+    card := Rectangle {
+        width: min(root.card-width, root.width - 24px);
+        height: min(lay.preferred-height, root.height - 24px);
+        x: (root.width - self.width) / 2;
+        y: root.top-aligned ? root.height * 0.12 : (root.height - self.height) / 2;
+        background: Theme.panel;
+        border-color: Theme.accent.mix(Theme.border, 0.55);
+        border-width: 1px;
+        border-radius: 16px;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        TouchArea { }
+        lay := VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            @children
+        }
+    }
+}
+
+export component H2 inherits Text {
+    font-size: 15px;
+    font-weight: 700;
+    color: Theme.text;
+}
+
+export component Status inherits Text {
+    in property <bool> err;
+    font-size: 10.5px;
+    color: err ? Theme.red : Theme.sub;
+    min-height: 14px;
+    wrap: word-wrap;
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> on;
+    width: 34px;
+    height: 20px;
+    border-radius: 10px;
+    background: on ? Theme.accent : Theme.text.with-alpha(0.18);
+    animate background { duration: 120ms; }
+    Rectangle {
+        x: root.on ? 16px : 2px;
+        y: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: #ffffff;
+        animate x { duration: 120ms; }
+    }
+}
+
+/// The colored checkbox of the sidebar and the calendar picker.
+export component CalBox inherits Rectangle {
+    in property <color> tint;
+    in property <bool> on;
+    width: 14px;
+    height: 14px;
+    border-radius: 4px;
+    border-width: 2px;
+    border-color: tint;
+    background: on ? tint : transparent;
+    if root.on: Text {
+        text: "✓";
+        font-size: 10px;
+        font-weight: 800;
+        color: Theme.on-accent;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+/// Task priority balls: main = highest priority, lower ones peek out, hollow ring = overdue.
+export component Balls inherits HorizontalLayout {
+    cross-axis-alignment: center;
+    in property <[Ball]> balls;
+    alignment: center;
+    spacing: -1px;
+    height: 11px;
+    for b in root.balls: Rectangle {
+        width: b.size;
+        height: b.size;
+        border-radius: b.size / 2;
+        background: b.hollow ? transparent : b.color;
+        border-color: b.color;
+        border-width: b.hollow ? 1.5px : 0;
+    }
+}
+
+export component Spinner inherits Rectangle {
+    width: 11px;
+    height: 11px;
+    Rectangle {
+        border-radius: 6px;
+        border-width: 2px;
+        border-color: Theme.border;
+    }
+    // a quarter arc that turns (only drawn while something is loading)
+    Path {
+        width: 11px;
+        height: 11px;
+        stroke: Theme.accent;
+        stroke-width: 2px;
+        viewbox-width: 11;
+        viewbox-height: 11;
+        commands: "M 5.5 1 A 4.5 4.5 0 0 1 10 5.5";
+        transform-rotation: mod(animation-tick() / 2.2ms, 360) * 1deg;
+        transform-origin: { x: 5.5px, y: 5.5px };
+    }
+}

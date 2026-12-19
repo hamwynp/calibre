@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Priority, Task } from "./types";
+import type { CalEvent, Priority, Task } from "./types";
 import { addDays, fmtKey, startOfDay } from "./dates";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -21,6 +21,7 @@ interface RawTask {
   description?: string;
   due?: string;
   priority?: string;
+  status?: string;
 }
 
 export async function loadTasks(): Promise<Task[]> {
@@ -56,6 +57,25 @@ function demoTasks(): Task[] {
 }
 
 export const dayKey = (d: Date): string => fmtKey(d);
+
+/** The sync strikes a finished task's title through with this combining character. */
+const STRIKE = "\u0336";
+
+/**
+ * How to draw an event of the synced "Tasks" calendar. A pending task is drawn as a task, so its
+ * event is dropped (null); so is a finished one (its title is struck through). Other events are
+ * returned as they are.
+ */
+export function asTaskEvent(ev: CalEvent, tasksCalendar: string | undefined, tasks: Task[]): CalEvent | null {
+  if (ev.calendarId !== tasksCalendar) return ev;
+  if (ev.title.includes(STRIKE)) return null;
+  const title = ev.title.trim();
+  // the deadline is the all-day event's day, or the end of the timed one
+  const pending = tasks.some(
+    (t) => t.due && t.title.trim() === title && (ev.allDay ? dayKey(t.due) === dayKey(addDays(ev.end, -1)) : t.due.getTime() === ev.end.getTime()),
+  );
+  return pending ? null : ev;
+}
 
 /** dayKey -> tasks due that day. */
 export function tasksByDay(tasks: Task[]): Map<string, Task[]> {

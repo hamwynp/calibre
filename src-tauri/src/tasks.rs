@@ -1,4 +1,5 @@
-//! Taskwarrior integration (optional): lists pending tasks via `task export`.
+//! Taskwarrior integration (optional): lists pending tasks via `task export`. Finished tasks are
+//! never read: they just disappear from the calendar.
 
 use std::process::{Command, Stdio};
 

@@ -10,7 +10,7 @@ import { monthCells, renderMonth } from "./month";
 import { buildRows, LIST_DAYS, renderList, type ListRow } from "./list";
 import { DemoProvider } from "./demo";
 import { GoogleProvider } from "./google";
-import { inTauri, loadTasks } from "./tasks";
+import { asTaskEvent, inTauri, loadTasks } from "./tasks";
 import { jalaliMonthLabel } from "./jalali";
 import { createSettings } from "./settings";
 import { loadCollapsed, loadDismissed, loadHiddenCalendars, loadSettings, loadSidebarShown, saveCollapsed, saveDismissed, saveHiddenCalendars, saveSettings, saveSidebarShown } from "./store";
@@ -34,11 +34,14 @@ let view: View = "week";
 /** The date being looked at: week = the week containing it, day = that day, month = the selected day. */
 let anchor = startOfDay(new Date());
 let events: CalEvent[] = [];
+/** Pending tasks (finished ones are never loaded: they just disappear). */
 let tasks: Task[] = [];
 let calendars: Calendar[] = [];
 let syncing = 0;
 /** What a slow action is doing right now ("Deleting…"), shown in the header. */
 let busy = "";
+/** Events being added or saved behind a closed form, oldest first. */
+const saves: { label: string }[] = [];
 /** Waiting for events the cache doesn't have. */
 let loading = false;
 /** The day the app thinks it is, to notice midnight passing. */
@@ -53,6 +56,8 @@ let rows: ListRow[] = [];
 
 // keyboard cursor over events (Tab) in the week / day / month views: key of the current stop, see nav.ts
 let kcur: string | null = null;
+// the day cursor (week / month) only shows once it has been moved; Esc hides it
+let dayShown = false;
 
 // which calendars are shown, sidebar state
 let hidden = loadHiddenCalendars();
@@ -110,7 +115,7 @@ function renderStatus(): void {
   const when = s?.syncedAt ? fmtWhen(new Date(s.syncedAt), new Date()) : "";
   let text = "";
   let kind = "";
-  if (busy || syncing > 0) [text, kind] = [busy || "Syncing…", " busy"];
+  if (busy || saves.length || syncing > 0) [text, kind] = [busy || saves[0]?.label || "Syncing…", " busy"];
   else if (s?.error?.startsWith("SIGN_IN: ")) [text, kind] = ["⚠ Not signed in - press r to sign in", " err"];
   else if (s?.error) [text, kind] = [`⚠ ${s.error}` + (when ? ` · showing events from ${when}` : ""), " err"];
   else if (s?.failed.length) [text, kind] = [`⚠ Couldn't load ${s.failed.join(", ")}`, " err"];
@@ -119,6 +124,17 @@ function renderStatus(): void {
   box.textContent = box.title = text;
   box.className = "sync" + kind;
   $("loading").hidden = !(loading && syncing > 0 && !events.length);
+}
+
+/** Show a save in the header until the returned function is called. */
+function saving(label: string): () => void {
+  const entry = { label };
+  saves.push(entry);
+  renderStatus();
+  return () => {
+    saves.splice(saves.indexOf(entry), 1);
+    renderStatus();
+  };
 }
 
 const signin = createSignIn({
@@ -202,6 +218,12 @@ function titleFor(): string {
 }
 
 // ---------- rendering ----------
+/** Events of the shown calendars, with the synced copies of tasks dropped or crossed out. */
+function visibleEvents(): CalEvent[] {
+  const mirror = calendars.find((c) => c.name === "Tasks" && c.writable)?.id;
+  return events.filter((e) => !hidden.has(e.calendarId)).flatMap((e) => asTaskEvent(e, mirror, tasks) ?? []);
+}
+
 type ScrollMode = "keep" | "top" | "now";
 
 function render(mode: ScrollMode): void {
@@ -209,7 +231,7 @@ function render(mode: ScrollMode): void {
   renderStatus();
   if (dragging()) return; // redrawing would cut off the drag
   const now = new Date();
-  const shown = events.filter((e) => !hidden.has(e.calendarId));
+  const shown = visibleEvents();
   const grid = view === "week" || view === "day";
   $("dayhead").hidden = !grid;
   scroller.hidden = !grid;
@@ -276,6 +298,7 @@ function render(mode: ScrollMode): void {
       canEdit: (ev) => !isReadOnly(ev),
       onMoveEvent: (ev, start, end) => void moveEvent(ev, start, end),
       cursor: kcur,
+      picked: view === "week" && dayShown && !kcur ? anchor : undefined,
       onEventMenu: eventMenu,
       onEventOpen: openEvent,
       onCreateTimed: (day, slot) => form.openSlot({ date: day, start: clockOf(slot.start), len: lengthOf(slot.len) }),
@@ -287,7 +310,7 @@ function render(mode: ScrollMode): void {
     else if (mode === "now") scroller.scrollTop = Math.max(0, stripH + hoursOf(now) * hourPx() - scroller.clientHeight / 2);
     else scroller.scrollTop = keepTop;
   } else if (view === "month") {
-    renderMonth({ anchor, events: shown, tasks, colorOf, now, shamsi: settings.shamsi, weekStart: settings.weekStart, cursor: kcur, onEventMenu: eventMenu, onEventOpen: openEvent, onPick: (d) => setView("day", d) });
+    renderMonth({ anchor, events: shown, tasks, colorOf, now, shamsi: settings.shamsi, weekStart: settings.weekStart, showPicked: dayShown, cursor: kcur, onEventMenu: eventMenu, onEventOpen: openEvent, onPick: (d) => setView("day", d) });
   } else {
     rows = buildRows(shown, tasks, dismissed, now, colorOf, "var(--accent)");
     cursor = Math.max(0, Math.min(cursor, rows.length - 1));
@@ -363,7 +386,11 @@ function modeForNav(): ScrollMode {
 // ---------- navigation ----------
 function step(dir: -1 | 1): void {
   kcur = null;
-  if (view === "week") anchor = addDays(anchor, 7 * dir);
+  if (view === "week") {
+    // like the month: the same weekday stays selected, and the current week selects today
+    const next = addDays(anchor, 7 * dir);
+    anchor = sameDay(weekStartOf(next, settings.weekStart), weekStartOf(today(), settings.weekStart)) ? today() : next;
+  }
   else if (view === "day") anchor = addDays(anchor, dir);
   else if (view === "month") {
     // keep the same day selected; coming back to the current month selects today
@@ -373,18 +400,20 @@ function step(dir: -1 | 1): void {
   void load(modeForNav());
 }
 
-/** Month view: move the selected day, turning the page when it leaves the month. */
+/** Week / month view: move the selected day, turning the page when it leaves the week / month. */
 function moveDay(n: number): void {
+  const next = addDays(cursorStop()?.day ?? anchor, n);
   kcur = null;
-  const next = addDays(anchor, n);
-  const samePage = next.getMonth() === anchor.getMonth();
+  dayShown = true;
+  const samePage = view === "week" ? sameDay(weekStartOf(next, settings.weekStart), weekStart()) : next.getMonth() === anchor.getMonth();
   anchor = next;
   if (samePage) render("keep");
-  else void load("top");
+  else void load(view === "week" ? "keep" : "top");
 }
 
 function goToday(): void {
   kcur = null;
+  dayShown = false;
   anchor = today();
   if (view === "list") cursor = 0;
   void load("now");
@@ -392,6 +421,7 @@ function goToday(): void {
 
 function setView(v: View, date?: Date): void {
   kcur = null;
+  dayShown = false;
   if (date) anchor = startOfDay(date);
   view = v;
   if (v === "list") {
@@ -412,6 +442,7 @@ function toggleCalendar(id: string): void {
 /** A day was picked (mini calendar, go to date): show it in the current view (list -> week). */
 function pickDate(d: Date): void {
   kcur = null;
+  dayShown = false;
   anchor = startOfDay(d);
   if (view === "list") view = "week";
   void load(modeForNav());
@@ -480,10 +511,12 @@ const form = initForm({
   calendars: () => calendars.filter((c) => c.writable),
   defaultDate: () => {
     if (view === "list") return today();
-    if (view !== "week") return anchor;
-    return showsToday() ? today() : weekStart();
+    return cursorStop()?.day ?? anchor;
   },
   onCreated: () => void load("keep"),
+  saving,
+  canReopen: () => !modalOpen(),
+  notify,
 });
 
 const settingsPanel = createSettings({
@@ -540,9 +573,12 @@ const quick = createQuickAdd({
     saveLastCal(ev.calendarId);
     await load("keep");
   },
+  saving,
+  canReopen: () => !modalOpen(),
+  notify,
 });
 
-// ---------- header buttons (the same as h / t / l, d / w / m / s and a) ----------
+// ---------- header buttons (the same as H / t / L, d / w / m / s and a) ----------
 for (const b of document.querySelectorAll<HTMLButtonElement>("#app .top .tb")) {
   b.addEventListener("mousedown", (e) => e.preventDefault()); // keep the keyboard where it was
 }
@@ -563,7 +599,7 @@ function visibleDays(): Date[] {
   if (view === "month") return monthCells(anchor, settings.weekStart);
   return [];
 }
-const stops = (): NavItem[] => navItems(events.filter((e) => !hidden.has(e.calendarId)), visibleDays());
+const stops = (): NavItem[] => navItems(visibleEvents(), visibleDays());
 const cursorStop = (): NavItem | null => (kcur ? (stops().find((s) => s.key === kcur) ?? null) : null);
 
 /** The event the keyboard is on: the Tab cursor, or the highlighted row in the list view. */
@@ -577,9 +613,40 @@ function moveCursor(dir: 1 | -1): void {
   const all = stops();
   if (!all.length) return;
   const i = all.findIndex((s) => s.key === kcur);
-  kcur = all[i < 0 ? (dir === 1 ? 0 : all.length - 1) : (i + dir + all.length) % all.length]!.key;
+  let next = i < 0 ? (dir === 1 ? 0 : all.length - 1) : (i + dir + all.length) % all.length;
+  // from the day cursor: Tab starts at that day's first event (or the next one after it),
+  // Shift+Tab at its last (or the one before)
+  if (i < 0 && dayShown) {
+    const t = anchor.getTime();
+    const from = dir === 1 ? all.findIndex((s) => s.day.getTime() >= t) : all.filter((s) => s.day.getTime() <= t).length - 1;
+    if (from >= 0) next = from;
+  }
+  kcur = all[next]!.key;
   render("keep");
   document.querySelector(".kcur")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/** Esc: drop the event and day cursors; the hidden day goes back to today if it is on screen. */
+function hideCursors(): void {
+  kcur = null;
+  dayShown = false;
+  const t = today();
+  const showsNow = view === "week" ? sameDay(weekStartOf(t, settings.weekStart), weekStart()) : view === "month" && t.getFullYear() === anchor.getFullYear() && t.getMonth() === anchor.getMonth();
+  if (showsNow) anchor = t;
+  render("keep");
+}
+
+/** h l / ← →: the selected day (week, month). The day view has none: H / L turn the day. */
+function sideways(dir: -1 | 1): void {
+  if (view === "week" || view === "month") moveDay(dir);
+}
+
+/** j k / ↓ ↑: the row (list), the week (month), scrolling (week, day). */
+function vertical(dir: -1 | 1): void {
+  if (view === "month") return moveDay(7 * dir);
+  if (view !== "list") return void scroller.scrollBy({ top: 60 * dir });
+  cursor = Math.max(0, Math.min(rows.length - 1, cursor + dir));
+  render("keep");
 }
 
 const calendarOf = (ev: CalEvent): Calendar | undefined => calendars.find((c) => c.id === ev.calendarId);
@@ -687,6 +754,7 @@ async function moveEvent(ev: CalEvent, start: Date, end: Date): Promise<void> {
     let e = end;
     if (src.series) {
       busy = "";
+      renderStatus();
       const chosen = await confirm.askMove(ev.title);
       if (!chosen) return void render("keep");
       scope = chosen;
@@ -755,24 +823,14 @@ document.addEventListener("keydown", (e) => {
   // and on a non-Latin layout (Persian...) by the key's US letter, so h / l / a... still work
   const k = e.code === "Tab" || e.key === "ISO_Left_Tab" ? "Tab" : keyOf(e);
   switch (k) {
-    case "h": step(-1); break;
-    case "l": step(1); break;
-    case "ArrowLeft": if (view === "month") moveDay(-1); else step(-1); break;
-    case "ArrowRight": if (view === "month") moveDay(1); else step(1); break;
-    case "H": if (view !== "month") return; moveDay(-1); break;
-    case "L": if (view !== "month") return; moveDay(1); break;
+    case "h": case "ArrowLeft": sideways(-1); break;
+    case "l": case "ArrowRight": sideways(1); break;
+    case "j": case "ArrowDown": vertical(1); break;
+    case "k": case "ArrowUp": vertical(-1); break;
+    case "H": step(-1); break;
+    case "L": step(1); break;
     case "t": goToday(); break;
     case "0": if (scrollable) zoom(0); else goToday(); break;
-    case "j": case "ArrowDown":
-      if (view === "list") (cursor = Math.min(rows.length - 1, cursor + 1), render("keep"));
-      else if (scrollable) scroller.scrollBy({ top: 60 });
-      else moveDay(7);
-      break;
-    case "k": case "ArrowUp":
-      if (view === "list") (cursor = Math.max(0, cursor - 1), render("keep"));
-      else if (scrollable) scroller.scrollBy({ top: -60 });
-      else moveDay(-7);
-      break;
     case "-": case "_": zoom(-1); break;
     case "=": case "+": zoom(1); break;
     case "J": if (scrollable) scroller.scrollTop = scroller.scrollHeight; break;
@@ -801,12 +859,12 @@ document.addEventListener("keydown", (e) => {
       else {
         const ev = cursorEvent();
         if (ev) void startEdit(ev);
-        else if (view === "month") setView("day", anchor);
+        else if ((view === "month" || view === "week") && dayShown) setView("day", anchor);
       }
       break;
     }
     case "Tab": if (view === "list") return; moveCursor(e.shiftKey || e.key === "ISO_Left_Tab" ? -1 : 1); break;
-    case "Escape": if (!kcur) return; kcur = null; render("keep"); break;
+    case "Escape": if (!kcur && !dayShown) return; hideCursors(); break;
     case "e": { const ev = cursorEvent(); if (ev) void startEdit(ev); break; }
     case "o": { const ev = cursorEvent(); if (ev) details(ev); break; }
     case "y": { const ev = cursorEvent(); if (ev) void startDuplicate(ev); break; }
@@ -877,7 +935,16 @@ setInterval(() => {
   void quietRefresh();
 }, 60_000);
 setInterval(() => void refreshTasks(), 5 * 60_000);
-window.addEventListener("resize", () => render("keep"));
+// a window drag fires many resize events per frame: redraw once per frame, not once per event
+let resizeQueued = false;
+window.addEventListener("resize", () => {
+  if (resizeQueued) return;
+  resizeQueued = true;
+  requestAnimationFrame(() => {
+    resizeQueued = false;
+    render("keep");
+  });
+});
 window.addEventListener("focus", () => {
   void refreshTasks();
   if (!followToday()) void quietRefresh();

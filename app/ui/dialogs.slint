@@ -1,0 +1,869 @@
+// Every overlay: the event form, details, search, quick add, settings, picker, go to,
+// confirm, sign-in, help and the right-click menu.
+
+import { Theme, S, Select } from "theme.slint";
+import { Modal, H2, Status, PB, Field, SelectBox, SelectList, Switch, CalBox, Kbd } from "widgets.slint";
+
+/// A text input whose keys go to Rust first (for Esc, Enter, arrows, Tab...).
+component KeyInput inherits Rectangle {
+    in property <string> name;
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    in property <length> font-size: 15px;
+    callback edited;
+    public function focus-input() { input.focus(); }
+    height: 40px;
+    background: Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    fs := FocusScope {
+        capture-key-pressed(e) => {
+            if S.overlay-key(root.name, e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        Text {
+            x: 12px;
+            visible: input.text == "";
+            text: root.placeholder;
+            font-size: root.font-size;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+        input := TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            vertical-alignment: center;
+            font-size: root.font-size;
+            color: Theme.text;
+            selection-background-color: Theme.accent.with-alpha(0.35);
+            single-line: true;
+            edited => { root.edited(); }
+        }
+    }
+}
+
+/// A form row that folds away when not shown (so its fields can still be focused by id).
+component Row inherits Rectangle {
+    in property <bool> show: true;
+    visible: show;
+    height: show ? lay.preferred-height + 8px : 0;
+    lay := VerticalLayout {
+        y: 0;
+        height: self.preferred-height;
+        spacing: 4px;
+        @children
+    }
+}
+
+export component FormDialog inherits Modal {
+    name: "form";
+    card-width: 470px;
+    // order of the fields, as Rust counts them:
+    // 0 scope, 1 title, 2 date, 3 start, 4 len, 5 cal, 6 rep, 7 until, 8 loc, 9 color, 10 busy, 11 rem, 12 notes
+    public function focus-field(i: int) {
+        if i == 0 { scope.focus-box(); }
+        if i == 1 { title.focus-input(); }
+        if i == 2 { date.focus-input(); }
+        if i == 3 { start.focus-input(); }
+        if i == 4 { len.focus-input(); }
+        if i == 5 { cal.focus-box(); }
+        if i == 6 { rep.focus-box(); }
+        if i == 7 { until.focus-input(); }
+        if i == 8 { loc.focus-input(); }
+        if i == 9 { color.focus-box(); }
+        if i == 10 { busy.focus-box(); }
+        if i == 11 { rem.focus-box(); }
+        if i == 12 { notes.focus-input(); }
+    }
+    pure function cur() -> int {
+        return scope.focused ? 0 : title.focused ? 1 : date.focused ? 2 : start.focused ? 3 : len.focused ? 4 : cal.focused ? 5
+            : rep.focused ? 6 : until.focused ? 7 : loc.focused ? 8 : color.focused ? 9 : busy.focused ? 10 : rem.focused ? 11 : notes.focused ? 12 : -1;
+    }
+    FocusScope {
+        // every key of every field passes here first
+        capture-key-pressed(e) => {
+            if S.overlay-key("form:" + root.cur(), e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 0;
+            Row {
+                H2 { text: S.f-heading; }
+            }
+            Row {
+                show: S.f-scope-row;
+                scope := SelectBox {
+                    label: "Change";
+                    sel: S.f-selects[0];
+                    index: 0;
+                }
+                SelectList {
+                    sel: S.f-selects[0];
+                    index: 0;
+                }
+            }
+            Row {
+                title := Field {
+                    label: "Title";
+                    placeholder: "What is it?";
+                    text <=> S.f-title;
+                    edited => { S.form-edited("title"); }
+                }
+            }
+            Row {
+                date := Field {
+                    label: "Date";
+                    placeholder: "2026-12-08, 12-08, +3, tomorrow";
+                    text <=> S.f-date;
+                    edited => { S.form-edited("date"); }
+                }
+            }
+            Row {
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    spacing: 10px;
+                    start := Field {
+                        label: "Start";
+                        placeholder: "blank = all day";
+                        text <=> S.f-start;
+                        edited => { S.form-edited("start"); }
+                    }
+                    len := Field {
+                        label: "Length";
+                        placeholder: "1h";
+                        text <=> S.f-len;
+                        edited => { S.form-edited("len"); }
+                    }
+                }
+            }
+            Row {
+                cal := SelectBox {
+                    label: "Calendar";
+                    sel: S.f-selects[1];
+                    index: 1;
+                }
+                SelectList {
+                    sel: S.f-selects[1];
+                    index: 1;
+                }
+            }
+            Row {
+                show: S.f-rep-row;
+                rep := SelectBox {
+                    label: "Repeat";
+                    sel: S.f-selects[2];
+                    index: 2;
+                }
+                SelectList {
+                    sel: S.f-selects[2];
+                    index: 2;
+                }
+            }
+            Row {
+                show: S.f-rep-row && S.f-until-row;
+                until := Field {
+                    label: "Until";
+                    placeholder: "blank = forever, a date, or 10x";
+                    text <=> S.f-until;
+                    edited => { S.form-edited("until"); }
+                }
+            }
+            Row {
+                loc := Field {
+                    label: "Place";
+                    placeholder: "Room, address or link";
+                    text <=> S.f-loc;
+                    edited => { S.form-edited("loc"); }
+                }
+            }
+            Row {
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    spacing: 10px;
+                    color := SelectBox {
+                        label: "Color";
+                        sel: S.f-selects[3];
+                        index: 3;
+                    }
+                    busy := SelectBox {
+                        label: "Show as";
+                        sel: S.f-selects[4];
+                        index: 4;
+                    }
+                }
+                SelectList {
+                    sel: S.f-selects[3];
+                    index: 3;
+                }
+                SelectList {
+                    sel: S.f-selects[4];
+                    index: 4;
+                }
+            }
+            Row {
+                rem := SelectBox {
+                    label: "Remind";
+                    sel: S.f-selects[5];
+                    index: 5;
+                }
+                SelectList {
+                    sel: S.f-selects[5];
+                    index: 5;
+                }
+            }
+            Row {
+                notes := Field {
+                    label: "Notes";
+                    placeholder: "Anything to remember";
+                    multiline: true;
+                    text <=> S.f-notes;
+                    edited => { S.form-edited("notes"); }
+                }
+            }
+            Row {
+                Status {
+                    text: S.f-status;
+                    err: S.f-err;
+                }
+            }
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 8px;
+                alignment: end;
+                PB {
+                    text: "Cancel";
+                    key: "Esc";
+                    clicked => { S.backdrop("form"); }
+                }
+                PB {
+                    text: "Save";
+                    key: "Enter";
+                    kind: 1;
+                    clicked => { S.overlay-key("form:-1", "\n", false, false); }
+                }
+            }
+        }
+    }
+}
+
+export component DetailsCard inherits Rectangle {
+    in property <bool> anchored;
+    background: #00000038;
+    TouchArea {
+        clicked => { S.backdrop("details"); }
+    }
+    property <length> cw: min(400px, root.width - 24px);
+    card := Rectangle {
+        width: cw;
+        height: min(lay.preferred-height, root.height - 24px);
+        // next to what was clicked when there's room, else centered
+        x: !anchored ? (root.width - cw) / 2
+            : S.d-ax + S.d-aw + 10px + cw <= root.width - 12px ? S.d-ax + S.d-aw + 10px
+            : S.d-ax - cw - 10px >= 12px ? S.d-ax - cw - 10px
+            : max(12px, min(root.width - cw - 12px, S.d-ax));
+        y: !anchored ? (root.height - self.height) / 2 : max(12px, min(root.height - self.height - 12px, S.d-ay));
+        background: Theme.panel;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 14px;
+        drop-shadow-blur: 36px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        TouchArea { }
+        fs := FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if S.overlay-key("details", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+                return reject;
+            }
+        }
+        lay := VerticalLayout {
+            padding: 16px;
+            spacing: 9px;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 10px;
+                Rectangle {
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 4px;
+                    background: S.d-color;
+                }
+                Text {
+                    text: S.d-title;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            Text {
+                text: S.d-when;
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            Text {
+                text: S.d-cal;
+                font-size: 11px;
+                color: Theme.sub;
+            }
+            if S.d-location != "": Text {
+                text: "📍 " + S.d-location;
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+            }
+            if S.d-meet != "": Rectangle {
+                height: 28px;
+                border-radius: 8px;
+                background: mt.has-hover ? Theme.accent.mix(Theme.card, 0.25) : Theme.accent.mix(Theme.card, 0.14);
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: "Join video call";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                    Kbd {
+                        text: "j";
+                    }
+                }
+                mt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.details-act("j"); }
+                }
+            }
+            if S.d-reminders != "": Text {
+                text: "🔔 " + S.d-reminders;
+                font-size: 11px;
+                color: Theme.sub;
+            }
+            if S.d-guest-sum != "": VerticalLayout {
+                spacing: 3px;
+                Text {
+                    text: S.d-guest-sum;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.sub;
+                }
+                for g in S.d-guests: HorizontalLayout {
+                    spacing: 6px;
+                    Text {
+                        width: 12px;
+                        text: g.mark;
+                        font-size: 11px;
+                        color: g.response == 1 ? Theme.prio-l : g.response == 2 ? Theme.red : g.response == 3 ? Theme.prio-m : Theme.sub;
+                    }
+                    Text {
+                        text: g.name + (g.organizer ? "  · organizer" : "");
+                        font-size: 11.5px;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                }
+                if S.d-guest-more != "": Text {
+                    text: S.d-guest-more;
+                    font-size: 11px;
+                    color: Theme.sub;
+                }
+            }
+            if S.d-rsvp: HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 6px;
+                Text {
+                    text: "Going?";
+                    font-size: 11px;
+                    color: Theme.sub;
+                    vertical-alignment: center;
+                }
+                PB {
+                    text: "Yes";
+                    key: "a";
+                    h: 24px;
+                    kind: S.d-response == "accepted" ? 3 : 0;
+                    clicked => { S.details-act("a"); }
+                }
+                PB {
+                    text: "No";
+                    key: "n";
+                    h: 24px;
+                    kind: S.d-response == "declined" ? 3 : 0;
+                    clicked => { S.details-act("n"); }
+                }
+                PB {
+                    text: "Maybe";
+                    key: "m";
+                    h: 24px;
+                    kind: S.d-response == "tentative" ? 3 : 0;
+                    clicked => { S.details-act("m"); }
+                }
+            }
+            if S.d-notes != "": Rectangle {
+                background: Theme.card;
+                border-radius: 8px;
+                height: nt.preferred-height + 16px;
+                nt := Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    text: S.d-notes;
+                    font-size: 11.5px;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 6px;
+                alignment: end;
+                for b in S.d-buttons: PB {
+                    text: b.label;
+                    key: b.key;
+                    kind: b.kind;
+                    h: 26px;
+                    clicked => { S.details-act(b.key); }
+                }
+            }
+        }
+    }
+}
+
+export component SearchDialog inherits Modal {
+    name: "search";
+    card-width: 560px;
+    top-aligned: true;
+    public function focus-input() { q.focus-input(); }
+    q := KeyInput {
+        name: "search";
+        placeholder: "Search events…";
+        text <=> S.s-query;
+        edited => { S.search-edited(); }
+    }
+    if S.s-rows.length > 0: Rectangle {
+        height: min(lv.preferred-height, 380px);
+        clip: true;
+        lv := VerticalLayout {
+            y: 0;
+            spacing: 2px;
+            for r[i] in S.s-rows: Rectangle {
+                height: 40px;
+                border-radius: 8px;
+                background: r.cur ? Theme.accent.with-alpha(0.18) : rt.has-hover ? Theme.hover : transparent;
+                opacity: r.past ? 0.6 : 1;
+                Rectangle {
+                    x: 8px;
+                    y: 9px;
+                    width: 3px;
+                    height: 22px;
+                    border-radius: 2px;
+                    background: r.color;
+                }
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 10px;
+                    alignment: center;
+                    Text {
+                        text: r.title;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: r.sub;
+                        font-size: 11px;
+                        color: Theme.sub;
+                        overflow: elide;
+                    }
+                }
+                rt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.search-choose(i); }
+                }
+            }
+        }
+    }
+    Status {
+        text: S.s-status;
+        err: S.s-err;
+    }
+}
+
+export component QuickDialog inherits Modal {
+    name: "quick";
+    card-width: 560px;
+    top-aligned: true;
+    public function focus-input() { q.focus-input(); }
+    q := KeyInput {
+        name: "quick";
+        placeholder: "lunch with Sam fri 1pm 1h #personal";
+        text <=> S.q-text;
+        edited => { S.quick-edited(); }
+    }
+    if S.q-preview != "": HorizontalLayout {
+        cross-axis-alignment: center;
+        spacing: 8px;
+        Rectangle {
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: S.q-color;
+        }
+        Text {
+            text: S.q-preview;
+            font-size: 12px;
+            color: Theme.text;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    Status {
+        text: S.q-status;
+        err: S.q-err;
+    }
+}
+
+export component SettingsDialog inherits Modal {
+    name: "settings";
+    card-width: 440px;
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if S.overlay-key("settings", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 4px;
+            H2 { text: "Settings"; }
+            for r[i] in S.settings-rows: Rectangle {
+                height: 46px;
+                border-radius: 9px;
+                background: r.cur ? Theme.accent.with-alpha(0.14) : st.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: r.label;
+                            font-size: 13px;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: r.hint;
+                            font-size: 10.5px;
+                            color: Theme.sub;
+                            overflow: elide;
+                        }
+                    }
+                    if r.toggle: Switch {
+                        on: r.on;
+                    }
+                    if !r.toggle: Text {
+                        text: "‹ " + r.value + " ›";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.accent;
+                        vertical-alignment: center;
+                    }
+                }
+                st := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.setting-click(i); }
+                }
+            }
+            Text {
+                text: "↑↓ choose · Space or ←→ change · Esc close";
+                font-size: 10.5px;
+                color: Theme.sub;
+            }
+        }
+    }
+}
+
+export component PickerDialog inherits Modal {
+    name: "picker";
+    card-width: 360px;
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if S.overlay-key("picker", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 2px;
+            H2 { text: "Calendars"; }
+            for c[i] in S.picker-rows: Rectangle {
+                height: 30px;
+                border-radius: 8px;
+                background: c.cur ? Theme.accent.with-alpha(0.16) : pt.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: 8px;
+                    spacing: 10px;
+                    CalBox {
+                        tint: c.color;
+                        on: c.on;
+                    }
+                    Text {
+                        text: c.name;
+                        font-size: 13px;
+                        color: c.on ? Theme.text : Theme.sub;
+                        vertical-alignment: center;
+                    }
+                }
+                pt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.picker-click(i); }
+                }
+            }
+            Text {
+                text: "Space toggle · a all · Esc close";
+                font-size: 10.5px;
+                color: Theme.sub;
+            }
+        }
+    }
+}
+
+export component GotoDialog inherits Modal {
+    name: "goto";
+    card-width: 380px;
+    top-aligned: true;
+    public function focus-input() { q.focus-input(); }
+    H2 { text: "Go to date"; }
+    q := KeyInput {
+        name: "goto";
+        placeholder: "dec 25, 2027-03-01, 1405/1/1, +3w";
+        text <=> S.g-text;
+    }
+    Status { text: S.g-status; err: true; }
+}
+
+export component ConfirmDialog inherits Modal {
+    name: "confirm";
+    card-width: 400px;
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if S.overlay-key("confirm", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 10px;
+            H2 { text: S.c-title; }
+            if S.c-msg != "": Text {
+                text: S.c-msg;
+                font-size: 12px;
+                color: Theme.sub;
+                wrap: word-wrap;
+            }
+            if S.c-opts: VerticalLayout {
+                spacing: 4px;
+                for o[i] in ["This event", "This and every repeat"]: Rectangle {
+                    height: 32px;
+                    border-radius: 8px;
+                    background: i == S.c-idx ? Theme.accent.with-alpha(0.18) : ot.has-hover ? Theme.hover : transparent;
+                    border-width: 1px;
+                    border-color: i == S.c-idx ? Theme.accent : Theme.border;
+                    Text {
+                        x: 12px;
+                        text: o;
+                        font-size: 13px;
+                        color: i == S.c-idx ? Theme.accent : Theme.text;
+                        vertical-alignment: center;
+                        height: parent.height;
+                    }
+                    ot := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { S.confirm-opt(i); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 8px;
+                alignment: end;
+                PB {
+                    text: "Cancel";
+                    key: "Esc";
+                    clicked => { S.confirm-choose(0); }
+                }
+                PB {
+                    text: S.c-ok;
+                    key: "Enter";
+                    kind: S.c-danger ? 2 : 1;
+                    clicked => { S.confirm-choose(1); }
+                }
+            }
+        }
+    }
+}
+
+export component SigninDialog inherits Modal {
+    name: "signin";
+    card-width: 420px;
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if S.overlay-key("signin", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+            return reject;
+        }
+        VerticalLayout {
+            spacing: 12px;
+            H2 { text: "Connect Google Calendar"; }
+            Text {
+                text: S.si-msg;
+                font-size: 12px;
+                color: Theme.sub;
+                wrap: word-wrap;
+            }
+            Status {
+                text: S.si-status;
+                err: S.si-err;
+            }
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                spacing: 8px;
+                alignment: end;
+                if S.si-waiting: PB {
+                    text: "Cancel";
+                    clicked => { S.signin-act("cancel"); }
+                }
+                PB {
+                    text: S.si-waiting ? "Open the browser again" : "Sign in with Google";
+                    key: "Enter";
+                    kind: 1;
+                    clicked => { S.signin-act("go"); }
+                }
+            }
+        }
+    }
+}
+
+export component HelpDialog inherits Modal {
+    name: "help";
+    card-width: 760px;
+    VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                H2 {
+                    text: S.help-title;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: S.help-stamp;
+                    font-size: 10.5px;
+                    color: Theme.sub;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                spacing: 24px;
+                alignment: stretch;
+                for half in 2: VerticalLayout {
+                    spacing: 0;
+                    alignment: start;
+                    horizontal-stretch: 1;
+                    for sec[si] in S.help-sections: VerticalLayout {
+                        visible: mod(si, 2) == half;
+                        height: mod(si, 2) == half ? self.preferred-height : 0;
+                        padding-bottom: mod(si, 2) == half ? 14px : 0;
+                        spacing: 4px;
+                        Text {
+                            text: sec.title;
+                            font-size: 10.5px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                            color: Theme.accent;
+                        }
+                        for r in sec.rows: HorizontalLayout {
+                            spacing: 8px;
+                            HorizontalLayout {
+                                cross-axis-alignment: center;
+                                width: 110px;
+                                spacing: 3px;
+                                alignment: end;
+                                for k in r.keys: Kbd { text: k; }
+                            }
+                            Text {
+                                text: r.what;
+                                font-size: 11.5px;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Text {
+                text: "? or Esc to close";
+                font-size: 10.5px;
+                color: Theme.sub;
+                horizontal-alignment: center;
+            }
+        }
+}
+
+export component ContextMenu inherits Rectangle {
+    TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down { S.backdrop("menu"); }
+        }
+    }
+    menu := Rectangle {
+        width: 190px;
+        height: lay.preferred-height;
+        x: min(S.menu-x, root.width - self.width - 6px);
+        y: min(S.menu-y, root.height - self.height - 6px);
+        background: Theme.panel;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 10px;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.shadow;
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if S.overlay-key("menu", e.text, e.modifiers.control, e.modifiers.shift) { return accept; }
+                return reject;
+            }
+        }
+        lay := VerticalLayout {
+            padding: 4px;
+            for m[i] in S.menu-items: Rectangle {
+                height: 28px;
+                border-radius: 7px;
+                background: m.disabled ? transparent : i == S.menu-cur || mt.has-hover ? Theme.accent.with-alpha(0.18) : transparent;
+                Text {
+                    x: 10px;
+                    height: parent.height;
+                    text: m.label;
+                    font-size: 12.5px;
+                    color: m.disabled ? Theme.faint : Theme.text;
+                    vertical-alignment: center;
+                }
+                mt := TouchArea {
+                    mouse-cursor: m.disabled ? default : pointer;
+                    clicked => { if !m.disabled { S.menu-pick(i); } }
+                }
+            }
+        }
+    }
+}

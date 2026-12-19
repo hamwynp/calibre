@@ -1,0 +1,972 @@
+// The header, the sidebar, and the three views: time grid (week / day), month, list.
+
+import { Theme, S, GridEvent, StripChip, MonthCell, ListItem } from "theme.slint";
+import { Tb, TGroup, CalBox, Balls, Spinner } from "widgets.slint";
+
+export component Header inherits HorizontalLayout {
+    cross-axis-alignment: center;
+    padding-bottom: 10px;
+    spacing: 10px;
+    height: 50px;
+    Text {
+        text: S.title;
+        font-size: 16px;
+        font-weight: 700;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    if S.subtitle != "" && S.wide: Text {
+        text: S.subtitle;
+        font-size: 12px;
+        color: Theme.accent;
+        vertical-alignment: center;
+    }
+    HorizontalLayout {
+        cross-axis-alignment: center;
+        spacing: 6px;
+        horizontal-stretch: 1;
+        min-width: 0;
+        if S.sync-kind == 1: Spinner { }
+        Text {
+            text: S.sync-text;
+            font-size: 11px;
+            color: S.sync-kind == 2 ? Theme.red : Theme.sub;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0;
+        }
+        if S.notice != "": Rectangle {
+            height: 22px;
+            horizontal-stretch: 3;
+            min-width: 60px;
+            background: Theme.red.with-alpha(0.14);
+            border-color: Theme.red.with-alpha(0.45);
+            border-width: 1px;
+            border-radius: 8px;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                padding-left: 9px;
+                padding-right: 9px;
+                Text {
+                    text: "⚠ " + S.notice;
+                    font-size: 11px;
+                    color: Theme.red;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { S.act("notice"); }
+            }
+        }
+    }
+    if S.offset != "" && S.wide: Rectangle {
+        height: 20px;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.5);
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            padding-left: 9px;
+            padding-right: 9px;
+            Text {
+                text: S.offset;
+                font-size: 11px;
+                color: Theme.accent;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if S.view != 3: TGroup {
+        height: 32px;
+        Tb {
+            text: "‹";
+            font-size: 16px;
+            clicked => { S.act("prev"); }
+        }
+        Tb {
+            text: "Today";
+            clicked => { S.act("today"); }
+        }
+        Tb {
+            text: "›";
+            font-size: 16px;
+            clicked => { S.act("next"); }
+        }
+    }
+    TGroup {
+        height: 32px;
+        Tb {
+            text: "Day";
+            on: S.view == 1;
+            clicked => { S.act("view-day"); }
+        }
+        Tb {
+            text: "Week";
+            on: S.view == 0;
+            clicked => { S.act("view-week"); }
+        }
+        Tb {
+            text: "Month";
+            on: S.view == 2;
+            clicked => { S.act("view-month"); }
+        }
+        Tb {
+            text: "List";
+            on: S.view == 3;
+            clicked => { S.act("view-list"); }
+        }
+    }
+    new := Rectangle {
+        height: 32px;
+        border-radius: 9px;
+        background: nt.has-hover ? Theme.accent.mix(Theme.text, 0.86) : Theme.accent;
+        HorizontalLayout {
+            cross-axis-alignment: center;
+            padding-left: 13px;
+            padding-right: 13px;
+            spacing: 4px;
+            Text {
+                text: "+";
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.on-accent;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "New";
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.on-accent;
+                vertical-alignment: center;
+            }
+        }
+        nt := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { S.act("add"); }
+        }
+    }
+}
+
+component RoundBtn inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: t.has-hover ? Theme.text.with-alpha(0.1) : transparent;
+    Text {
+        text: root.text;
+        font-size: 14px;
+        color: t.has-hover ? Theme.text : Theme.sub;
+    }
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    width: 236px;
+    background: Theme.bg;
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        padding: 14px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
+        // ---- mini month ----
+        VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                padding-left: 2px;
+                padding-right: 2px;
+                spacing: 2px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    Text {
+                        text: S.mini-title;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    if S.mini-sham != "": Text {
+                        text: S.mini-sham;
+                        font-size: 10px;
+                        color: Theme.accent;
+                    }
+                }
+                RoundBtn {
+                    text: "‹";
+                    clicked => { S.act("mini-prev"); }
+                }
+                RoundBtn {
+                    text: "›";
+                    clicked => { S.act("mini-next"); }
+                }
+            }
+            Rectangle {
+                height: 18px + 6 * 35px;
+                property <length> cw: self.width / 7;
+                for d[i] in S.mini-dows: Text {
+                    x: i * cw;
+                    y: 0;
+                    width: cw;
+                    height: 18px;
+                    text: d;
+                    font-size: 10px;
+                    color: Theme.sub;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                for d[i] in S.mini-days: Rectangle {
+                    x: mod(i, 7) * cw;
+                    y: 18px + floor(i / 7) * 35px;
+                    width: cw;
+                    height: 34px;
+                    opacity: d.out ? 0.55 : 1;
+                    Rectangle {
+                        y: 0;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: d.today ? Theme.accent : d.sel ? Theme.accent.with-alpha(0.3) : mt.has-hover ? Theme.text.with-alpha(0.1) : transparent;
+                        Text {
+                            text: d.num;
+                            font-size: 11px;
+                            font-weight: d.today ? 700 : d.sel ? 600 : 400;
+                            color: d.today ? Theme.on-accent : d.sel ? Theme.accent : d.out ? Theme.sub : Theme.text;
+                        }
+                    }
+                    if d.sham != "": Text {
+                        y: 22px;
+                        text: d.sham;
+                        font-size: 9px;
+                        color: Theme.sub;
+                    }
+                    mt := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { S.mini-pick(i); }
+                    }
+                }
+            }
+        }
+        // ---- my calendars ----
+        VerticalLayout {
+            spacing: 6px;
+            Rectangle {
+                height: 20px;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    padding-left: 2px;
+                    spacing: 4px;
+                    Text {
+                        width: 12px;
+                        text: "›";
+                        font-size: 14px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                        horizontal-alignment: center;
+                        transform-rotation: S.cals-collapsed ? 0deg : 90deg;
+                        animate transform-rotation { duration: 120ms; }
+                    }
+                    Text {
+                        text: "My calendars";
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.act("toggle-cals"); }
+                }
+            }
+            if !S.cals-collapsed && S.cal-rows.length == 0: Text {
+                text: "No calendars loaded";
+                font-size: 11px;
+                color: Theme.sub;
+            }
+            if !S.cals-collapsed: VerticalLayout {
+                spacing: 1px;
+                for c[i] in S.cal-rows: Rectangle {
+                    height: 27px;
+                    border-radius: 8px;
+                    background: ct.has-hover ? Theme.text.with-alpha(0.07) : transparent;
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 10px;
+                        CalBox {
+                            tint: c.color;
+                            on: c.on;
+                        }
+                        Text {
+                            text: c.name;
+                            font-size: 12.5px;
+                            color: c.on ? Theme.text : Theme.sub;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    ct := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { S.cal-toggle(i); }
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+        if S.can-sign-out: VerticalLayout {
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+            HorizontalLayout {
+                cross-axis-alignment: center;
+                padding-top: 8px;
+                padding-left: 4px;
+                spacing: 8px;
+                Text {
+                    text: S.account;
+                    font-size: 11px;
+                    color: Theme.sub;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    border-radius: 6px;
+                    background: so.has-hover ? Theme.text.with-alpha(0.1) : transparent;
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        padding: 3px;
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            text: S.confirm-sign-out ? "Click again to sign out" : "Sign out";
+                            font-size: 11px;
+                            color: S.confirm-sign-out ? Theme.red : so.has-hover ? Theme.text : Theme.sub;
+                        }
+                    }
+                    so := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { S.act("sign-out"); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One event on the time grid. Drag the middle to move it, the bottom edge to change its length.
+component EventBox inherits Rectangle {
+    in property <GridEvent> ev;
+    in property <length> colw;
+    in property <length> hour;
+    in property <length> gx;
+    property <bool> resize;
+    property <length> px0;
+    property <length> py0;
+    property <bool> moved;
+    property <length> ax: self.absolute-position.x + t.mouse-x;
+    property <length> ay: self.absolute-position.y + t.mouse-y;
+    x: Theme.gutter + ev.col * colw + ev.lane / ev.lanes * colw + 2px;
+    y: ev.s * hour;
+    width: colw / ev.lanes - 4px;
+    height: ev.task ? 20px : max(20px, (ev.e - ev.s) * hour - 2px);
+    border-radius: 6px;
+    background: ev.bg;
+    opacity: ev.pending ? 0.85 : 1;
+    border-width: ev.cursor ? 2px : 0;
+    border-color: Theme.accent;
+    drop-shadow-blur: ev.cursor ? 14px : ev.dragging ? 20px : 0;
+    drop-shadow-color: ev.cursor ? Theme.accent.with-alpha(0.55) : Theme.shadow;
+    drop-shadow-offset-y: ev.dragging ? 6px : 0;
+    clip: true;
+    // the colored edge on the left
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: ev.border;
+    }
+    if ev.task: Rectangle {
+        x: 4px;
+        y: 4px;
+        width: 3px;
+        height: 10px;
+        border-radius: 1.5px;
+        background: ev.border;
+    }
+    VerticalLayout {
+        padding-left: ev.task ? 11px : 7px;
+        padding-right: 5px;
+        padding-top: ev.task ? 0 : 3px;
+        alignment: start;
+        Text {
+            text: ev.title;
+            font-size: ev.task ? 10px : 11px;
+            font-weight: ev.task ? 500 : 600;
+            color: ev.fg;
+            overflow: elide;
+            height: ev.task ? 20px : self.preferred-height;
+            vertical-alignment: center;
+        }
+        if !ev.task && root.height >= 34px: Text {
+            text: ev.sub;
+            font-size: 10.5px;
+            color: ev.fg.with-alpha(0.75);
+            overflow: elide;
+        }
+    }
+    t := TouchArea {
+        mouse-cursor: !ev.movable ? pointer : root.moved ? grabbing : self.mouse-y > root.height - 6px ? ns-resize : grab;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                S.ev-menu(ev.key, root.ax, root.ay);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.resize = self.mouse-y > root.height - 6px;
+                root.px0 = root.ax;
+                root.py0 = root.ay;
+                root.moved = false;
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                if root.moved {
+                    S.drag-event(ev.key, root.ax - root.px0, root.ay - root.py0, root.col-at(), 1, root.resize);
+                } else {
+                    S.ev-click(ev.key, root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+                }
+                root.moved = false;
+            } else if e.kind == PointerEventKind.cancel && root.moved {
+                S.drag-event(ev.key, 0, 0, 0, 2, root.resize);
+                root.moved = false;
+            }
+        }
+        moved => {
+            if !ev.movable || !self.pressed { return; }
+            if !root.moved && abs(root.ax - root.px0) < 4px && abs(root.ay - root.py0) < 4px { return; }
+            root.moved = true;
+            S.drag-event(ev.key, root.ax - root.px0, root.ay - root.py0, root.col-at(), 0, root.resize);
+        }
+    }
+    pure function col-at() -> int {
+        return floor((root.ax - root.gx - Theme.gutter) / root.colw);
+    }
+}
+
+export component GridView inherits VerticalLayout {
+    property <length> colw: (self.width - Theme.gutter) / S.cols;
+    property <length> hour: S.hour-px;
+    init => { S.view-h = flick.height; S.relayout(); }
+    // ---- day headers ----
+    Rectangle {
+        height: S.day-heads.length > 0 && S.day-heads[0].sham != "" ? 62px : 48px;
+        for h[i] in S.day-heads: Rectangle {
+            x: Theme.gutter + i * colw;
+            width: colw;
+            border-radius: 8px;
+            border-width: h.picked ? 2px : 0;
+            border-color: Theme.accent.with-alpha(0.7);
+            VerticalLayout {
+                padding-top: 2px;
+                spacing: 3px;
+                alignment: start;
+                Text {
+                    text: h.name;
+                    font-size: 11px;
+                    color: h.today || h.picked ? Theme.accent : Theme.sub;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    alignment: center;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: h.today ? Theme.accent : transparent;
+                        Text {
+                            text: h.num;
+                            font-size: 14px;
+                            font-weight: 700;
+                            color: h.today ? Theme.on-accent : Theme.text;
+                        }
+                    }
+                }
+                if h.sham != "": Text {
+                    text: h.sham;
+                    font-size: 10px;
+                    color: h.today ? Theme.accent : Theme.sub;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea {
+                clicked => { S.more-click(i); }
+            }
+        }
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    flick := Flickable {
+        content-height: S.strip-h + 24 * hour;
+        content-y <=> S.scroll-y;
+        changed height => { S.view-h = self.height; S.relayout(); }
+        // ---- all-day strip ----
+        strip := Rectangle {
+            y: 0;
+            height: S.strip-h;
+            Text {
+                x: 0;
+                y: 4px;
+                width: Theme.gutter - 6px;
+                text: "all-day";
+                font-size: 10px;
+                color: Theme.sub;
+                horizontal-alignment: right;
+            }
+            for c in S.cols: Rectangle {
+                x: Theme.gutter + c * colw;
+                width: colw;
+                background: c >= S.picking-a && c <= S.picking-b ? Theme.accent.with-alpha(0.22) : c == S.picked-col ? Theme.accent.with-alpha(0.11) : transparent;
+            }
+            st := TouchArea {
+                x: Theme.gutter;
+                width: parent.width - Theme.gutter;
+                property <int> from;
+                property <int> at: max(0, min(S.cols - 1, floor(self.mouse-x / colw)));
+                pointer-event(e) => {
+                    if e.button != PointerEventButton.left { return; }
+                    if e.kind == PointerEventKind.down {
+                        self.from = self.at;
+                        S.drag-allday(self.from, self.at, 0);
+                    } else if e.kind == PointerEventKind.up {
+                        S.drag-allday(self.from, self.at, 1);
+                    } else if e.kind == PointerEventKind.cancel {
+                        S.drag-allday(self.from, self.at, 2);
+                    }
+                }
+                moved => {
+                    if self.pressed { S.drag-allday(self.from, self.at, 0); }
+                }
+            }
+            for c in S.strip-chips: Rectangle {
+                x: Theme.gutter + c.col * colw + 2px;
+                y: 3px + c.row * 19px;
+                width: colw - 4px;
+                height: 17px;
+                border-radius: 5px;
+                background: c.more ? (ct.has-hover && c.link ? Theme.hover : transparent) : c.bg;
+                border-width: c.task ? 1px : c.cursor ? 2px : 0;
+                border-color: c.cursor ? Theme.accent : c.border;
+                drop-shadow-blur: c.cursor ? 14px : 0;
+                drop-shadow-color: Theme.accent.with-alpha(0.55);
+                clip: true;
+                if c.task: Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: 3px;
+                    height: 9px;
+                    border-radius: 1.5px;
+                    background: c.border;
+                }
+                Text {
+                    x: c.task ? 11px : 5px;
+                    width: parent.width - self.x - 4px;
+                    text: c.text;
+                    font-size: 10.5px;
+                    font-weight: c.task ? 500 : c.more ? 400 : 600;
+                    color: c.more ? (ct.has-hover && c.link ? Theme.accent : Theme.sub) : c.fg;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                ct := TouchArea {
+                    mouse-cursor: c.link || !c.task ? pointer : default;
+                    pointer-event(e) => {
+                        if c.more || c.task { return; }
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                            S.ev-menu(c.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                    clicked => {
+                        if c.more { if c.link { S.more-click(c.col); } }
+                        else if !c.task { S.ev-click(c.key, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                    }
+                }
+            }
+        }
+        // ---- the hours ----
+        hours := Rectangle {
+            y: S.strip-h;
+            height: 24 * hour;
+            for c in S.cols: Rectangle {
+                x: Theme.gutter + c * colw;
+                width: colw;
+                background: c == S.picked-col ? Theme.accent.with-alpha(0.11) : c == S.today-col ? Theme.accent.with-alpha(0.06) : transparent;
+                Rectangle {
+                    x: 0;
+                    width: 1px;
+                    background: Theme.text.with-alpha(0.06);
+                }
+            }
+            for h in 24: Rectangle {
+                x: 0;
+                y: h * hour;
+                height: 1px;
+                background: Theme.line;
+            }
+            if hour >= 40px: Rectangle {
+                for h in 24: Rectangle {
+                    x: Theme.gutter;
+                    y: (h + 0.5) * hour;
+                    height: 1px;
+                    background: Theme.text.with-alpha(0.035);
+                }
+            }
+            for l in S.hour-labels: Text {
+                x: 0;
+                y: l.h * hour - self.height / 2;
+                width: Theme.gutter - 8px;
+                text: l.text;
+                font-size: 10.5px;
+                color: Theme.sub;
+                horizontal-alignment: right;
+            }
+            // click or drag an empty slot to add an event there
+            TouchArea {
+                x: Theme.gutter;
+                width: parent.width - Theme.gutter;
+                property <int> c0;
+                property <length> y0;
+                pointer-event(e) => {
+                    if e.button != PointerEventButton.left { return; }
+                    if e.kind == PointerEventKind.down {
+                        self.c0 = max(0, min(S.cols - 1, floor(self.mouse-x / colw)));
+                        self.y0 = self.mouse-y;
+                        S.drag-create(self.c0, self.y0, self.mouse-y, 0);
+                    } else if e.kind == PointerEventKind.up {
+                        S.drag-create(self.c0, self.y0, self.mouse-y, 1);
+                    } else if e.kind == PointerEventKind.cancel {
+                        S.drag-create(self.c0, self.y0, self.mouse-y, 2);
+                    }
+                }
+                moved => {
+                    if self.pressed { S.drag-create(self.c0, self.y0, self.mouse-y, 0); }
+                }
+            }
+            for ev in S.events: EventBox {
+                ev: ev;
+                colw: colw;
+                hour: hour;
+                gx: hours.absolute-position.x;
+            }
+            if S.ghost: Rectangle {
+                x: Theme.gutter + S.ghost-col * colw + 2px;
+                y: S.ghost-s * hour;
+                width: colw - 4px;
+                height: (S.ghost-e - S.ghost-s) * hour;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.accent;
+                background: Theme.accent.with-alpha(0.22);
+                clip: true;
+                Text {
+                    x: 5px;
+                    y: 1px;
+                    text: S.ghost-text;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+            }
+            if S.now-col >= 0: Rectangle {
+                x: Theme.gutter + S.now-col * colw;
+                y: S.now-h * hour - 1px;
+                width: colw;
+                height: 2px;
+                background: Theme.red;
+                Rectangle {
+                    x: -4px;
+                    y: -3px;
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.red;
+                }
+            }
+            if S.now-col >= 0: Rectangle {
+                x: Theme.gutter - self.width - 2px;
+                y: S.now-h * hour - self.height / 2;
+                height: 15px;
+                width: nl.preferred-width + 6px;
+                border-radius: 6px;
+                background: Theme.red;
+                nl := Text {
+                    text: S.now-label;
+                    font-size: 10.5px;
+                    font-weight: 700;
+                    color: Theme.on-accent;
+                }
+            }
+        }
+    }
+}
+
+export component MonthView inherits VerticalLayout {
+    padding-top: 4px;
+    padding-bottom: 12px;
+    Rectangle {
+        height: 24px;
+        property <length> cw: self.width / 7;
+        for d[i] in S.month-dows: Text {
+            x: i * cw;
+            width: cw;
+            text: d;
+            font-size: 11px;
+            color: Theme.sub;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
+        }
+    }
+    grid := Rectangle {
+        property <length> cw: self.width / 7;
+        property <length> ch: self.height / 6;
+        changed ch => { S.month-cell-h = ch; S.relayout(); }
+        init => { S.month-cell-h = ch; }
+        for c[i] in S.month-cells: Rectangle {
+            x: mod(i, 7) * cw;
+            y: floor(i / 7) * ch;
+            width: cw;
+            height: ch;
+            border-radius: c.picked ? 8px : 0;
+            border-width: c.picked ? 2px : 0;
+            border-color: Theme.accent.with-alpha(0.7);
+            background: c.picked ? Theme.accent.with-alpha(0.07) : cell.has-hover ? Theme.text.with-alpha(0.04) : transparent;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.line;
+            }
+            if mod(i, 7) != 0: Rectangle {
+                x: 0;
+                width: 1px;
+                background: Theme.line;
+            }
+            cell := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { S.cell-click(i); }
+            }
+            VerticalLayout {
+                padding-top: 4px;
+                spacing: 3px;
+                alignment: start;
+                opacity: c.out ? 0.38 : 1;
+                HorizontalLayout {
+                    cross-axis-alignment: center;
+                    alignment: center;
+                    Rectangle {
+                        border-radius: 8px;
+                        border-width: 1px;
+                        border-color: c.today ? Theme.accent : transparent;
+                        background: c.today ? Theme.accent.with-alpha(0.18) : transparent;
+                        VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 2px;
+                            padding-bottom: 2px;
+                            Text {
+                                text: c.num;
+                                font-size: 14px;
+                                font-weight: c.today ? 700 : 500;
+                                color: c.today ? Theme.accent : Theme.text;
+                                horizontal-alignment: center;
+                            }
+                            if c.sham != "": Text {
+                                text: c.sham;
+                                font-size: 10px;
+                                color: Theme.sub;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if c.balls.length > 0: Balls { balls: c.balls; }
+                VerticalLayout {
+                    padding-left: 3px;
+                    padding-right: 3px;
+                    spacing: 2px;
+                    for m in c.chips: Rectangle {
+                        height: 13px;
+                        border-radius: 4px;
+                        background: m.more ? transparent : m.bg;
+                        border-width: m.cursor ? 2px : 0;
+                        border-color: Theme.accent;
+                        drop-shadow-blur: m.cursor ? 12px : 0;
+                        drop-shadow-color: Theme.accent.with-alpha(0.6);
+                        clip: true;
+                        if !m.allday && !m.more: Rectangle {
+                            x: 0;
+                            width: 2px;
+                            background: m.border;
+                        }
+                        HorizontalLayout {
+                            cross-axis-alignment: center;
+                            padding-left: m.allday ? 5px : 4px;
+                            padding-right: 4px;
+                            spacing: 4px;
+                            if m.time != "": Text {
+                                text: m.time;
+                                font-size: 10px;
+                                font-weight: 500;
+                                color: Theme.sub;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: m.text;
+                                font-size: m.more ? 10px : 10.5px;
+                                font-weight: m.more ? 400 : 600;
+                                color: m.more ? Theme.sub : m.fg;
+                                overflow: elide;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        TouchArea {
+                            mouse-cursor: m.more ? default : pointer;
+                            pointer-event(e) => {
+                                if !m.more && e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                    S.ev-menu(m.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                            clicked => {
+                                if m.more { S.cell-click(i); } else { S.ev-click(m.key, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ListView inherits Rectangle {
+    if S.list-items.length == 0: Text {
+        text: "No upcoming events or task days";
+        color: Theme.sub;
+    }
+    flick := Flickable {
+        content-height: col.preferred-height;
+        content-y <=> S.list-scroll-y;
+        changed height => { S.list-view-h = self.height; }
+        init => { S.list-view-h = self.height; }
+        col := VerticalLayout {
+            padding-bottom: 16px;
+            spacing: 6px;
+            alignment: start;
+            for r[i] in S.list-items: VerticalLayout {
+                spacing: 6px;
+                if r.heading != "": HorizontalLayout {
+                    cross-axis-alignment: center;
+                    height: 24px;
+                    padding-left: 4px;
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: r.heading;
+                        font-size: 11px;
+                        font-weight: 700;
+                        letter-spacing: 0.5px;
+                        color: r.heading-today ? Theme.accent : Theme.sub;
+                        vertical-alignment: bottom;
+                    }
+                    Text {
+                        text: r.heading-sub;
+                        font-size: 11px;
+                        color: r.heading-today ? Theme.accent : Theme.sub;
+                        opacity: 0.8;
+                        vertical-alignment: bottom;
+                    }
+                }
+                Rectangle {
+                    height: 58px;
+                    border-radius: 12px;
+                    background: r.sel ? Theme.accent.mix(Theme.card, 0.22) : r.cur ? Theme.accent.mix(Theme.card, 0.10) : rt.has-hover ? Theme.text.mix(Theme.card, 0.03) : Theme.card;
+                    border-width: r.cur ? 2px : 1px;
+                    border-color: r.cur ? Theme.accent : Theme.border;
+                    Rectangle {
+                        x: 8px;
+                        y: 10px;
+                        width: 4px;
+                        height: parent.height - 20px;
+                        border-radius: 2px;
+                        background: r.color;
+                    }
+                    HorizontalLayout {
+                        cross-axis-alignment: center;
+                        padding-left: 22px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            width: 40px;
+                            alignment: center;
+                            Text {
+                                text: r.mon;
+                                font-size: 10px;
+                                color: r.color;
+                                horizontal-alignment: center;
+                            }
+                            Text {
+                                text: r.day;
+                                font-size: 19px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                horizontal-alignment: center;
+                            }
+                            if r.balls.length > 0: Balls { balls: r.balls; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: r.title;
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: Theme.text;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: r.sub;
+                                font-size: 11px;
+                                color: Theme.sub;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    rt := TouchArea {
+                        mouse-cursor: pointer;
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                                S.list-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                            }
+                        }
+                        clicked => { S.list-click(i); }
+                    }
+                }
+            }
+        }
+    }
+}

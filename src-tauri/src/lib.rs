@@ -83,6 +83,14 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // WebKitGTK's DMABUF renderer hands every frame to GTK3, which reads it back through the CPU:
+    // at a 2x buffer on an integrated GPU (worse in power-saver mode) that caps the window at ~10 fps.
+    // The older path is several times faster. Set the variable yourself (e.g. to 0) to override.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: first thing in the process, before any other thread exists
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let mut builder = tauri::Builder::default();
     #[cfg(desktop)]
     {

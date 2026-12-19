@@ -1,0 +1,240 @@
+// Colors, sizes, the data structs Rust fills in, and the one global that holds the app's state.
+
+import { Palette } from "std-widgets.slint";
+
+export global Theme {
+    // 0 = dark, 1 = light, 2 = follow the system
+    in property <int> preference: 0;
+    out property <bool> dark: preference == 0 ? true : preference == 1 ? false : Palette.color-scheme != ColorScheme.light;
+    out property <color> bg: dark ? #11131a : #ffffff;
+    out property <color> panel: dark ? #171a23 : #f5f6f9;
+    out property <color> card: dark ? #1d212c : #ffffff;
+    out property <color> border: dark ? #2a2f3d : #d9dde7;
+    out property <color> text: dark ? #e8ebf3 : #1b2030;
+    out property <color> sub: dark ? #8b93a7 : #5c657b;
+    out property <color> accent: dark ? #a2cffe : #1a68c7;
+    out property <color> red: dark ? #ed8796 : #c22f4a;
+    out property <color> on-accent: dark ? #11131a : #ffffff;
+    out property <color> shadow: dark ? #00000080 : #1920322e;
+    out property <color> prio-l: dark ? #a6da95 : #3d8a35;
+    out property <color> prio-m: dark ? #eed49f : #b57a00;
+    out property <color> line: text.with-alpha(0.07);
+    out property <color> hover: text.with-alpha(0.08);
+    out property <color> faint: text.with-alpha(0.28);
+    out property <length> gutter: 54px;
+    out property <length> radius: 8px;
+}
+
+export struct DayHead { name: string, num: string, sham: string, today: bool, picked: bool }
+export struct StripChip { key: string, col: int, row: int, text: string, bg: color, fg: color, border: color, task: bool, cursor: bool, more: bool, link: bool, recurring: bool }
+export struct GridEvent { key: string, col: int, lane: int, lanes: int, s: float, e: float, title: string, sub: string, bg: color, fg: color, border: color, task: bool, free: bool, pending: bool, cursor: bool, movable: bool, dragging: bool }
+export struct HourLabel { h: int, text: string }
+export struct Ball { color: color, size: length, hollow: bool }
+export struct MonthChip { key: string, text: string, time: string, bg: color, fg: color, border: color, allday: bool, cursor: bool, more: bool }
+export struct MonthCell { num: string, sham: string, today: bool, out: bool, picked: bool, balls: [Ball], chips: [MonthChip] }
+export struct ListItem { heading: string, heading-sub: string, heading-today: bool, color: color, mon: string, day: string, title: string, sub: string, cur: bool, sel: bool, balls: [Ball], clickable: bool }
+export struct MiniDay { num: string, sham: string, out: bool, today: bool, sel: bool }
+export struct CalRow { name: string, color: color, on: bool, cur: bool }
+export struct SelItem { label: string, color: color, has-color: bool }
+export struct Select { label: string, open: bool, idx: int, items: [SelItem], color: color, has-color: bool }
+export struct Guest { mark: string, name: string, organizer: bool, response: int }
+export struct SearchRow { title: string, sub: string, color: color, past: bool, cur: bool }
+export struct SettingRow { label: string, hint: string, toggle: bool, on: bool, value: string, cur: bool }
+export struct HelpRow { keys: [string], what: string, plain: bool }
+export struct HelpSection { title: string, rows: [HelpRow] }
+export struct MenuEntry { label: string, disabled: bool }
+export struct DetailBtn { label: string, key: string, kind: int }
+
+/// Everything the UI shows, filled in by Rust; and everything it reports back.
+export global S {
+    // ---------- header ----------
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> sync-text;
+    // 0 plain, 1 busy, 2 error
+    in property <int> sync-kind;
+    in property <string> notice;
+    in property <string> offset;
+    // 0 week, 1 day, 2 month, 3 list
+    in property <int> view;
+    in property <bool> loading;
+    // the window is wide enough for the extras in the header
+    in property <bool> wide: true;
+
+    // ---------- sidebar ----------
+    in property <bool> sidebar;
+    in property <string> mini-title;
+    in property <string> mini-sham;
+    in property <[string]> mini-dows;
+    in property <[MiniDay]> mini-days;
+    in property <[CalRow]> cal-rows;
+    in property <bool> cals-collapsed;
+    in property <string> account;
+    in property <bool> can-sign-out;
+    in property <bool> confirm-sign-out;
+
+    // ---------- week / day grid ----------
+    in property <int> cols: 7;
+    in property <[DayHead]> day-heads;
+    in property <int> strip-rows: 1;
+    in property <[StripChip]> strip-chips;
+    in property <[GridEvent]> events;
+    in property <[HourLabel]> hour-labels;
+    in property <int> now-col: -1;
+    in property <float> now-h;
+    in property <string> now-label;
+    in property <int> today-col: -1;
+    in property <int> picked-col: -1;
+    in property <length> zoom-px: 20px;
+    in-out property <length> scroll-y;
+    // set by the grid: px per hour as drawn, and the strip's height
+    in-out property <length> hour-px: 20px;
+    in-out property <length> view-h: 600px;
+    out property <length> strip-h: strip-rows * 19px + 8px;
+    // ghost of a new event being dragged out
+    in property <bool> ghost: false;
+    in property <int> ghost-col;
+    in property <float> ghost-s;
+    in property <float> ghost-e;
+    in property <string> ghost-text;
+    in property <int> picking-a: -1;
+    in property <int> picking-b: -1;
+
+    // ---------- month ----------
+    in property <[string]> month-dows;
+    in property <[MonthCell]> month-cells;
+    in-out property <length> month-cell-h: 80px;
+
+    // ---------- list ----------
+    in property <[ListItem]> list-items;
+    in-out property <length> list-scroll-y;
+    in-out property <length> list-view-h: 600px;
+
+    // ---------- overlays ----------
+    in property <bool> form-open;
+    in property <bool> details-open;
+    in property <bool> search-open;
+    in property <bool> quick-open;
+    in property <bool> settings-open;
+    in property <bool> picker-open;
+    in property <bool> goto-open;
+    in property <bool> confirm-open;
+    in property <bool> signin-open;
+    in property <bool> help-open;
+    in property <bool> menu-open;
+
+    // form
+    in property <string> f-heading: "New event";
+    in-out property <string> f-title;
+    in-out property <string> f-date;
+    in-out property <string> f-start;
+    in-out property <string> f-len;
+    in-out property <string> f-until;
+    in-out property <string> f-loc;
+    in-out property <string> f-notes;
+    in property <string> f-status;
+    in property <bool> f-err;
+    in property <bool> f-scope-row;
+    in property <bool> f-rep-row: true;
+    in property <bool> f-until-row;
+    // scope, calendar, repeat, color, busy, reminder
+    in property <[Select]> f-selects;
+
+    // details
+    in property <string> d-title;
+    in property <color> d-color;
+    in property <string> d-when;
+    in property <string> d-cal;
+    in property <string> d-location;
+    in property <string> d-meet;
+    in property <string> d-reminders;
+    in property <string> d-notes;
+    in property <string> d-guest-sum;
+    in property <[Guest]> d-guests;
+    in property <string> d-guest-more;
+    in property <bool> d-rsvp;
+    in property <string> d-response;
+    in property <[DetailBtn]> d-buttons;
+    in property <length> d-ax;
+    in property <length> d-ay;
+    in property <length> d-aw;
+    in property <length> d-ah;
+
+    // search / quick add
+    in-out property <string> s-query;
+    in property <[SearchRow]> s-rows;
+    in property <string> s-status;
+    in property <bool> s-err;
+    in-out property <string> q-text;
+    in property <string> q-preview;
+    in property <color> q-color;
+    in property <string> q-status;
+    in property <bool> q-err;
+
+    // settings, picker, go to
+    in property <[SettingRow]> settings-rows;
+    in property <[CalRow]> picker-rows;
+    in-out property <string> g-text;
+    in property <string> g-status;
+
+    // confirm
+    in property <string> c-title;
+    in property <string> c-msg;
+    in property <bool> c-opts;
+    in property <int> c-idx;
+    in property <string> c-ok;
+    in property <bool> c-danger;
+
+    // sign-in
+    in property <string> si-msg;
+    in property <bool> si-waiting;
+    in property <string> si-status;
+    in property <bool> si-err;
+
+    // help
+    in property <string> help-title;
+    in property <[HelpSection]> help-sections;
+    in property <string> help-stamp;
+
+    // context menu
+    in property <[MenuEntry]> menu-items;
+    in property <int> menu-cur;
+    in property <length> menu-x;
+    in property <length> menu-y;
+
+    // ---------- what happens (Rust handles all of these) ----------
+    // keys: the main view, and an overlay ("form", "search"...) or a form field
+    callback key(string, bool, bool, bool) -> bool;
+    callback overlay-key(string, string, bool, bool) -> bool;
+    // header / sidebar buttons: "prev", "next", "today", "add", "view-week"..., "notice", "mini-prev", "mini-next", "toggle-cals", "sign-out"
+    callback act(string);
+    callback mini-pick(int);
+    callback cal-toggle(int);
+    callback relayout();
+    // grid
+    callback ev-click(string, length, length, length, length);
+    callback ev-menu(string, length, length);
+    callback more-click(int);
+    // phase 0 = moving, 1 = released, 2 = cancelled
+    callback drag-create(int, length, length, int);
+    callback drag-allday(int, int, int);
+    callback drag-event(string, length, length, int, int, bool);
+    // month / list
+    callback cell-click(int);
+    callback list-click(int);
+    callback list-menu(int, length, length);
+    // overlays
+    callback backdrop(string);
+    callback form-edited(string);
+    callback select-click(int, int);
+    callback details-act(string);
+    callback search-edited();
+    callback search-choose(int);
+    callback quick-edited();
+    callback setting-click(int);
+    callback picker-click(int);
+    callback confirm-choose(int);
+    callback confirm-opt(int);
+    callback signin-act(string);
+    callback menu-pick(int);
+}

@@ -409,6 +409,22 @@ pub struct EventDto {
     organizer_self: bool,
 }
 
+/// The API reports Google's old "classic" calendar colors; calendar.google.com draws the
+/// "modern" set. Custom colors are passed through.
+fn web_color(api: &str) -> String {
+    let hex = api.to_ascii_lowercase();
+    match hex.as_str() {
+        "#ac725e" => "#795548", "#d06b64" => "#e67c73", "#f83a22" => "#d50000", "#fa573c" => "#f4511e",
+        "#ff7537" => "#ef6c00", "#ffad46" => "#f09300", "#42d692" => "#009688", "#16a765" => "#0b8043",
+        "#7bd148" => "#7cb342", "#b3dc6c" => "#c0ca33", "#fbe983" => "#e4c441", "#fad165" => "#f6bf26",
+        "#92e1c0" => "#33b679", "#9fe1e7" => "#039be5", "#9fc6e7" => "#4285f4", "#4986e7" => "#3f51b5",
+        "#9a9cff" => "#7986cb", "#b99aff" => "#b39ddb", "#c2c2c2" => "#616161", "#cabdbf" => "#a79b8e",
+        "#cca6ac" => "#ad1457", "#f691b2" => "#d81b60", "#cd74e6" => "#8e24aa", "#a47ae2" => "#9e69af",
+        other => other,
+    }
+    .to_string()
+}
+
 #[tauri::command]
 pub async fn google_calendars(app: AppHandle, st: State<'_, GoogleState>) -> Result<Vec<CalendarDto>, String> {
     let url = reqwest::Url::parse(&format!("{API}users/me/calendarList")).map_err(|e| e.to_string())?;
@@ -421,7 +437,7 @@ pub async fn google_calendars(app: AppHandle, st: State<'_, GoogleState>) -> Res
         out.push(CalendarDto {
             id: c["id"].as_str().unwrap_or_default().to_string(),
             name: c["summaryOverride"].as_str().or(c["summary"].as_str()).unwrap_or("Calendar").to_string(),
-            color: c["backgroundColor"].as_str().unwrap_or("#8b93a7").to_string(),
+            color: web_color(c["backgroundColor"].as_str().unwrap_or("#8b93a7")),
             writable: role == "owner" || role == "writer",
             primary: c["primary"] == true,
             default_reminders: popup_minutes(&c["defaultReminders"]),
@@ -957,16 +973,19 @@ fn wait_for_code(listener: TcpListener, expected_state: &str, cancel: &AtomicBoo
         let respond = |stream: &mut std::net::TcpStream, body: &str| {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}", body.len(), body);
         };
-        // browsers also poke /favicon.ico and open idle connections: ignore anything without a result
+        // browsers also poke /favicon.ico and open idle connections: ignore anything without a result.
+        // A result without this sign-in's state didn't come from Google for this attempt (another
+        // program, an old tab): it can neither finish nor cancel the sign-in, so keep waiting.
+        let has_result = params.contains_key("error") || params.contains_key("code");
+        if has_result && params.get("state").map(String::as_str) != Some(expected_state) {
+            respond(&mut stream, "<!doctype html><body>This sign-in link is not the current one. Go back to calibre and try again.");
+            continue;
+        }
         if let Some(err) = params.get("error") {
             respond(&mut stream, "<!doctype html><meta charset=utf-8><body style=\"font:16px system-ui\">Sign-in was cancelled. You can close this tab.");
             return Err(if err == "access_denied" { CANCELLED.into() } else { format!("Google sign-in failed: {err}") });
         }
         if let Some(code) = params.get("code") {
-            if params.get("state").map(String::as_str) != Some(expected_state) {
-                respond(&mut stream, "<!doctype html><body>Invalid sign-in response.");
-                return Err("Sign-in response did not match the request - please try again".into());
-            }
             respond(&mut stream, DONE_PAGE);
             return Ok(code.clone());
         }
@@ -1103,9 +1122,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_mismatched_state() {
-        let (res, _) = run(vec!["GET /?code=abc&state=evil HTTP/1.1"], "xyz");
-        assert!(res.unwrap_err().contains("did not match"));
+    fn ignores_answers_with_a_mismatched_state() {
+        let (res, _) = run(
+            vec!["GET /?code=abc&state=evil HTTP/1.1", "GET /?error=access_denied&state=evil HTTP/1.1", "GET /?code=good&state=xyz HTTP/1.1"],
+            "xyz",
+        );
+        assert_eq!(res.unwrap(), "good");
     }
 
     #[test]

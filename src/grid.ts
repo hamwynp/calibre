@@ -4,6 +4,7 @@ import { addDays, DAYS, fmtTime, hoursOf, sameDay } from "./dates";
 import { dragAllDay, dragEvent, dragTimed, type EventDrag, type TimeSlot } from "./dragcreate";
 import { stripItems, timedItems } from "./layout";
 import { navKey } from "./nav";
+import { textOn } from "./colors";
 import { $, el } from "./ui";
 
 /** Zoom levels for the time grid (px per hour). Default is 20px per hour (whole day at a glance). */
@@ -76,6 +77,8 @@ export interface GridCtx {
   shamsi?: boolean;
   /** Key (see nav.ts) of the event the keyboard cursor is on. */
   cursor?: string | null;
+  /** The selected day (week view). */
+  picked?: Date;
   /** Right-click on an event. */
   onEventMenu?: (ev: CalEvent, x: number, y: number) => void;
   /** Left-click on an event, as drawn on `day`. */
@@ -109,9 +112,10 @@ export function renderGrid(ctx: GridCtx): number {
   dayhead.style.setProperty("--cols", cols);
   inner.style.setProperty("--cols", cols);
 
+  const isPicked = (d: Date): boolean => !!ctx.picked && sameDay(d, ctx.picked);
   dayhead.replaceChildren(el("div"));
   for (const d of days) {
-    const h = el("div", "dh" + (sameDay(d, now) ? " today" : ""), DAYS[d.getDay()]);
+    const h = el("div", "dh" + (sameDay(d, now) ? " today" : "") + (isPicked(d) ? " picked" : ""), DAYS[d.getDay()]);
     h.append(el("b", "", String(d.getDate())));
     if (shamsi) h.append(el("span", "dsh", String(jalaliOf(d)[2])));
     dayhead.append(h);
@@ -133,7 +137,7 @@ export function renderGrid(ctx: GridCtx): number {
     strip.append(el("div", "lbl", "all-day"));
     const cells: HTMLElement[] = [];
     for (const [di, list] of strips.entries()) {
-      const cell = el("div", "sc");
+      const cell = el("div", "sc" + (isPicked(days[di]!) ? " picked" : ""));
       const over = list.length > max;
       let vis = over ? list.slice(0, max - 1) : list;
       // the cursor's chip must never hide behind "+N more"
@@ -149,6 +153,7 @@ export function renderGrid(ctx: GridCtx): number {
           c.append(bar, it.title);
         } else {
           c.style.background = it.color;
+          c.style.color = textOn(it.color);
           c.textContent = (it.recurring ? "↻ " : "") + it.title;
           const ev = it.ev;
           if (ev) {
@@ -198,7 +203,7 @@ export function renderGrid(ctx: GridCtx): number {
   }
   hours.prepend(labels);
 
-  const dayCols = days.map((d) => el("div", "col" + (sameDay(d, now) ? " today" : "")));
+  const dayCols = days.map((d) => el("div", "col" + (sameDay(d, now) ? " today" : "") + (isPicked(d) ? " picked" : "")));
   for (const [di, d] of days.entries()) {
     const col = dayCols[di]!;
     for (const it of timedItems(events, tasks, d, colorOf, fmtTime, 22 / HOUR)) {
