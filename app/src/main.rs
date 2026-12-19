@@ -134,6 +134,7 @@ fn main() {
     }
 
     let ui = AppWindow::new().expect("window");
+    let _ = slint::set_xdg_app_id("calibre"); // the window class Hyprland and launchers match on
     let app = make_app(&ui, demo);
     wire(&ui, &app);
     app.apply_theme();
