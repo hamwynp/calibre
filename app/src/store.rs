@@ -32,7 +32,11 @@ impl Store {
 
     /// A store that keeps nothing on disk (demo / screenshots).
     pub fn temp() -> Self {
-        let dir = std::env::temp_dir().join(format!("calibre-demo-{}", std::process::id()));
+        // one folder per store: tests make several at once in the same process
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("calibre-demo-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         Store { dir }
     }

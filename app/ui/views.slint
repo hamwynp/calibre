@@ -183,6 +183,7 @@ export component Sidebar inherits Rectangle {
         spacing: 14px;
         // ---- mini month ----
         VerticalLayout {
+            vertical-stretch: 0;
             spacing: 6px;
             HorizontalLayout {
                 cross-axis-alignment: center;
@@ -260,6 +261,7 @@ export component Sidebar inherits Rectangle {
         }
         // ---- my calendars ----
         VerticalLayout {
+            vertical-stretch: 0;
             spacing: 6px;
             Rectangle {
                 height: 20px;
@@ -328,6 +330,7 @@ export component Sidebar inherits Rectangle {
         }
         Rectangle { vertical-stretch: 1; }
         if S.can-sign-out: VerticalLayout {
+            vertical-stretch: 0;
             Rectangle {
                 height: 1px;
                 background: Theme.border;
@@ -518,6 +521,8 @@ export component GridView inherits VerticalLayout {
         background: Theme.border;
     }
     flick := Flickable {
+        // a mouse drag is for adding / moving events, not scrolling (the wheel and touchpad still scroll)
+        mouse-drag-pan-enabled: false;
         content-height: S.strip-h + 24 * hour;
         content-y <=> S.scroll-y;
         changed height => { S.view-h = self.height; S.relayout(); }
@@ -640,6 +645,8 @@ export component GridView inherits VerticalLayout {
                 font-size: 10.5px;
                 color: Theme.sub;
                 horizontal-alignment: right;
+                // the current-time label sits on top of this one when they are close
+                visible: S.now-col < 0 || abs(l.h - S.now-h) * hour > 12px;
             }
             // click or drag an empty slot to add an event there
             TouchArea {
@@ -869,6 +876,8 @@ export component ListView inherits Rectangle {
         color: Theme.sub;
     }
     flick := Flickable {
+        // a mouse drag is for adding / moving events, not scrolling (the wheel and touchpad still scroll)
+        mouse-drag-pan-enabled: false;
         content-height: col.preferred-height;
         content-y <=> S.list-scroll-y;
         changed height => { S.list-view-h = self.height; }

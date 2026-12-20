@@ -210,6 +210,12 @@ fn screenshot(out: &str, args: &[String]) -> Result<(), String> {
     };
     draw();
     app.relayout();
+    if has_flag(args, "--signed-in") {
+        // how the sidebar looks with an account (the demo has none)
+        let g = ui.global::<S>();
+        g.set_can_sign_out(true);
+        g.set_account("Google".into());
+    }
     draw();
     match arg_after(args, "--open").as_deref() {
         Some("search") => {
