@@ -1,7 +1,7 @@
 // calibre: the window. Every key reaches Rust through S.key / S.overlay-key; Rust fills S.
 
 import { Theme, S } from "theme.slint";
-import { Header, Sidebar, GridView, MonthView, ListView } from "views.slint";
+import { Header, Sidebar, GridView, MonthView, YearView, ListView } from "views.slint";
 import { FormDialog, DetailsCard, SearchDialog, QuickDialog, SettingsDialog, PickerDialog, GotoDialog, ConfirmDialog, SigninDialog, HelpDialog, ContextMenu } from "dialogs.slint";
 
 export { Theme, S }
@@ -37,6 +37,7 @@ export component AppWindow inherits Window {
                 Header { }
                 if S.view == 0 || S.view == 1: GridView { vertical-stretch: 1; }
                 if S.view == 2: MonthView { vertical-stretch: 1; }
+                if S.view == 4: YearView { vertical-stretch: 1; }
                 if S.view == 3: ListView { vertical-stretch: 1; }
             }
         }

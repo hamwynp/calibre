@@ -116,16 +116,18 @@ pub fn fmt_when(d: Dt, now: Dt) -> String {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum View {
     Week,
     Day,
     Month,
+    Year,
     List,
 }
 
 /// Midnight passed while the app was open: where should the view look now? It follows along if it
-/// was showing the current day / week / month, and stays put if you had navigated elsewhere.
+/// was showing the current day / week / month / year, and stays put if you had navigated elsewhere.
 pub fn rollover(view: View, anchor: Dt, old_today: Dt, today: Dt, first: WeekStart) -> Dt {
     if view == View::List || same_day(anchor, old_today) {
         return today;
@@ -133,7 +135,11 @@ pub fn rollover(view: View, anchor: Dt, old_today: Dt, today: Dt, first: WeekSta
     if view == View::Day {
         return anchor;
     }
-    let period = |d: Dt| if view == View::Week { fmt_key(week_start_of(d, first)) } else { format!("{}-{}", d.year(), d.month0()) };
+    let period = |d: Dt| match view {
+        View::Week => fmt_key(week_start_of(d, first)),
+        View::Year => d.year().to_string(),
+        _ => format!("{}-{}", d.year(), d.month0()),
+    };
     if period(anchor) == period(old_today) && period(today) != period(old_today) { today } else { anchor }
 }
 
@@ -393,6 +399,8 @@ mod tests {
         assert_eq!(rollover(View::Day, old, old, new, 1), new);
         assert_eq!(rollover(View::Day, d(2026, 12, 20), old, new, 1), d(2026, 12, 20));
         assert_eq!(rollover(View::Week, d(2026, 12, 4), old, new, 1), new); // week changed on Monday
+        assert_eq!(rollover(View::Year, d(2026, 3, 1), old, new, 1), d(2026, 3, 1));
+        assert_eq!(rollover(View::Year, d(2026, 3, 1), d(2026, 12, 31), d(2027, 1, 1), 1), d(2027, 1, 1));
     }
 
     #[test]

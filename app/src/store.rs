@@ -2,6 +2,7 @@
 //! (the same dir the Tauri version used, so the Google sign-in carries over). On first run the old
 //! version's WebKit localStorage is copied in.
 
+use crate::dates::View;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -128,6 +129,8 @@ pub struct Settings {
     /// 6 = Saturday, 0 = Sunday, 1 = Monday.
     pub week_start: u32,
     pub hour24: bool,
+    /// The view calibre starts with.
+    pub default_view: View,
     pub theme: Theme,
     /// Desktop notifications for event reminders.
     pub notifications: bool,
@@ -139,7 +142,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { shamsi: true, week_start: 1, hour24: false, theme: Theme::Dark, notifications: true, close_to_tray: true, hotkey: HOTKEYS[1].into() }
+        Settings { shamsi: true, week_start: 1, hour24: false, default_view: View::Week, theme: Theme::Dark, notifications: true, close_to_tray: true, hotkey: HOTKEYS[1].into() }
     }
 }
 
@@ -190,5 +193,8 @@ mod tests {
         assert_eq!(s.week_start, 6);
         assert_eq!(s.theme, Theme::Light);
         assert!(s.shamsi);
+        assert_eq!(s.default_view, View::Week); // settings saved before there was a choice
+        let s: Settings = serde_json::from_str(r#"{"defaultView":"year"}"#).unwrap();
+        assert_eq!(s.default_view, View::Year);
     }
 }

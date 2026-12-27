@@ -258,7 +258,7 @@ impl Overlays {
     }
 }
 
-const SETTINGS_N: usize = 8;
+const SETTINGS_N: usize = 9;
 
 impl App {
     /// Show and hide the overlays as the state says.
@@ -872,7 +872,8 @@ impl App {
         let hotkey_label = |h: &str| if h == "off" { "Off".to_string() } else { h.replace("CommandOrControl", if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" }) };
         let rows = [
             ("Theme", "System follows your desktop's light or dark setting", None, match s.theme { store::Theme::Dark => "Dark", store::Theme::Light => "Light", store::Theme::System => "System" }.to_string()),
-            ("Week starts on", "Week view, month view and the mini calendar", None, match s.week_start { 6 => "Saturday", 0 => "Sunday", _ => "Monday" }.to_string()),
+            ("Default view", "The view calibre starts with", None, match s.default_view { View::Day => "Day", View::Week => "Week", View::Month => "Month", View::Year => "Year", View::List => "List" }.to_string()),
+            ("Week starts on", "Week, month and year views and the mini calendar", None, match s.week_start { 6 => "Saturday", 0 => "Sunday", _ => "Monday" }.to_string()),
             ("24-hour clock", "14:30 instead of 2:30pm", Some(s.hour24), String::new()),
             ("Shamsi calendar", "Show Jalali dates next to the Gregorian ones (week, day, month and the mini calendar)", Some(s.shamsi), String::new()),
             ("Sidebar", "Mini calendar and calendar list (same as the b key)", Some(st.sidebar), String::new()),
@@ -902,15 +903,20 @@ impl App {
                 s.theme = all[((i + dir).rem_euclid(3)) as usize];
             }),
             1 => self.change_settings(|s| {
+                let all = [View::Day, View::Week, View::Month, View::Year, View::List];
+                let i = all.iter().position(|v| *v == s.default_view).unwrap_or(1) as i32;
+                s.default_view = all[((i + dir).rem_euclid(all.len() as i32)) as usize];
+            }),
+            2 => self.change_settings(|s| {
                 let all = [6, 0, 1];
                 let i = all.iter().position(|t| *t == s.week_start).unwrap_or(2) as i32;
                 s.week_start = all[((i + dir).rem_euclid(3)) as usize];
             }),
-            2 => self.change_settings(|s| s.hour24 = !s.hour24),
-            3 => self.change_settings(|s| s.shamsi = !s.shamsi),
-            4 => self.toggle_sidebar(),
-            5 => self.change_settings(|s| s.notifications = !s.notifications),
-            6 => self.change_settings(|s| s.close_to_tray = !s.close_to_tray),
+            3 => self.change_settings(|s| s.hour24 = !s.hour24),
+            4 => self.change_settings(|s| s.shamsi = !s.shamsi),
+            5 => self.toggle_sidebar(),
+            6 => self.change_settings(|s| s.notifications = !s.notifications),
+            7 => self.change_settings(|s| s.close_to_tray = !s.close_to_tray),
             _ => self.change_settings(|s| s.hotkey = cycle(&HOTKEYS, &s.hotkey)),
         }
         self.refresh_settings();
@@ -1149,13 +1155,13 @@ impl App {
         self.go_to_event(ev);
     }
 
-    /// Show an event's day (in the current view; the list goes to the week), select it and open its card.
+    /// Show an event's day, select it and open its card. The list and the year have no event cursor: those go to the week.
     fn go_to_event(self: &Rc<Self>, ev: CalEvent) {
         let today = self.today();
         {
             let mut st = self.st.borrow_mut();
             st.anchor = start_of_day(if ev.start < today && ev.end > today { today } else { ev.start });
-            if st.view == View::List {
+            if matches!(st.view, View::List | View::Year) {
                 st.view = View::Week;
             }
             st.kcur = Some(nav_key(&ev, st.anchor));
@@ -1936,6 +1942,7 @@ impl App {
                         View::Week => "week",
                         View::Day => "day",
                         View::Month => "month",
+                        View::Year => "year",
                         View::List => "list",
                     }
                 }
@@ -1976,7 +1983,7 @@ fn help_sections(ctx: &str) -> Vec<HelpSection> {
         ("g", "Go to a date"),
         ("Click", "An event's details (join, answer, edit...)"),
         ("Right-click", "Edit / Duplicate / Delete an event"),
-        ("Ctrl+I", "Settings (theme, week start, clock, Shamsi, sidebar)"),
+        ("Ctrl+I", "Settings (theme, default view, week start, clock, Shamsi, sidebar)"),
         ("r", "Refresh from Google"),
         ("Ctrl+/", "Show / hide this help"),
     ];
@@ -2001,6 +2008,7 @@ fn help_sections(ctx: &str) -> Vec<HelpSection> {
                     ("0", "Reset zoom"),
                     ("d", "Day view (of the selected event's day)"),
                     ("m", "Month view"),
+                    ("Y", "Year view"),
                     ("s", "List (schedule) view"),
                     ("Click · Drag", "On an empty slot: add an event there"),
                     ("Drag an event", "Move it (its bottom edge: change its length)"),
@@ -2022,6 +2030,7 @@ fn help_sections(ctx: &str) -> Vec<HelpSection> {
                     ("0", "Reset zoom"),
                     ("w · d", "Week view"),
                     ("m", "Month view"),
+                    ("Y", "Year view"),
                     ("s", "List (schedule) view"),
                     ("Click · Drag", "On an empty slot: add an event there"),
                     ("Drag an event", "Move it (its bottom edge: change its length)"),
@@ -2042,6 +2051,7 @@ fn help_sections(ctx: &str) -> Vec<HelpSection> {
                     ("Enter", "Open the selected day (or event)"),
                     ("d", "Day view of the selection"),
                     ("w · m", "Week view"),
+                    ("Y", "Year view"),
                     ("s", "List (schedule) view"),
                     ("Click a day", "Open that day"),
                 ],
@@ -2064,6 +2074,25 @@ fn help_sections(ctx: &str) -> Vec<HelpSection> {
                     ("Delete", "Delete the event (asks first)"),
                     ("w · s", "Week view"),
                     ("m", "Month view"),
+                    ("Y", "Year view"),
+                ],
+                false,
+            ),
+            sec("EVERYWHERE", common, false),
+        ],
+        "year" => vec![
+            sec(
+                "YEAR",
+                &[
+                    ("h l · ← →", "Select the previous / next day"),
+                    ("j k · ↓ ↑", "Select the week below / above"),
+                    ("H · L", "Previous / next year"),
+                    ("t · 0", "Today"),
+                    ("Enter · d", "Open the selected day"),
+                    ("w · Y", "Week view"),
+                    ("m", "Month view"),
+                    ("s", "List (schedule) view"),
+                    ("Click", "On a day or a month's name: open it"),
                 ],
                 false,
             ),

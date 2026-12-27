@@ -1,4 +1,4 @@
-// The header, the sidebar, and the three views: time grid (week / day), month, list.
+// The header, the sidebar, and the views: time grid (week / day), month, year, list.
 
 import { Theme, S, GridEvent, StripChip, MonthCell, ListItem } from "theme.slint";
 import { Tb, TGroup, CalBox, Balls, Spinner } from "widgets.slint";
@@ -112,6 +112,11 @@ export component Header inherits HorizontalLayout {
             text: "Month";
             on: S.view == 2;
             clicked => { S.act("view-month"); }
+        }
+        Tb {
+            text: "Year";
+            on: S.view == 4;
+            clicked => { S.act("view-year"); }
         }
         Tb {
             text: "List";
@@ -864,6 +869,105 @@ export component MonthView inherits VerticalLayout {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Twelve small months. They share the window; below a readable size the view scrolls instead.
+export component YearView inherits Rectangle {
+    property <int> cols: self.width >= 760px ? 4 : 3;
+    property <int> rows: 12 / cols;
+    property <length> mw: self.width / cols;
+    property <length> mh: max(184px, (self.height - 12px) / rows);
+    Flickable {
+        mouse-drag-pan-enabled: false;
+        content-width: self.width;
+        content-height: root.rows * root.mh + 12px;
+        for m[mi] in S.year-months: Rectangle {
+            x: mod(mi, root.cols) * root.mw;
+            y: floor(mi / root.cols) * root.mh;
+            width: root.mw;
+            height: root.mh;
+            property <length> cw: (self.width - 24px) / 7;
+            property <length> ch: (self.height - 54px) / 6;
+            property <length> dot: min(24px, min(cw, ch));
+            Rectangle {
+                x: 12px;
+                y: 6px;
+                width: parent.width - 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: name-touch.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: m.name;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: m.current ? Theme.accent : Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: m.sham;
+                        font-size: 10px;
+                        color: Theme.sub;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                }
+                name-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { S.year-click(mi, 0); }
+                }
+            }
+            for d[i] in S.year-dows: Text {
+                x: 12px + i * cw;
+                y: 32px;
+                width: cw;
+                height: 16px;
+                text: d;
+                font-size: 10px;
+                color: Theme.sub;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            for d[i] in m.days: Rectangle {
+                x: 12px + mod(i, 7) * cw;
+                y: 48px + floor(i / 7) * ch;
+                width: cw;
+                height: ch;
+                if d.num > 0: Rectangle {
+                    width: dot;
+                    height: dot;
+                    border-radius: dot / 2;
+                    border-width: d.picked ? 2px : 0;
+                    border-color: d.today ? Theme.text : Theme.accent;
+                    background: d.today ? Theme.accent : day-touch.has-hover ? Theme.text.with-alpha(0.1) : transparent;
+                    Text {
+                        y: d.busy ? (parent.height - self.height) / 2 - 2px : (parent.height - self.height) / 2;
+                        text: d.num;
+                        font-size: 11px;
+                        font-weight: d.today ? 700 : 400;
+                        color: d.today ? Theme.on-accent : Theme.text;
+                    }
+                    if d.busy: Rectangle {
+                        y: parent.height - 5px;
+                        width: 3px;
+                        height: 3px;
+                        border-radius: 1.5px;
+                        background: d.today ? Theme.on-accent : Theme.accent;
+                    }
+                }
+                day-touch := TouchArea {
+                    enabled: d.num > 0;
+                    mouse-cursor: d.num > 0 ? pointer : default;
+                    clicked => { S.year-click(mi, d.num); }
                 }
             }
         }

@@ -7,7 +7,7 @@ use crate::jalali::{jalali_month_label, jalali_of};
 use crate::layout::{build_rows, in_strip, nav_key, strip_items, timed_items};
 use crate::tasks::{day_balls, tasks_by_day};
 use crate::types::*;
-use crate::{Ball, CalRow, DayHead, GridEvent, HourLabel, ListItem, MiniDay, MonthCell, MonthChip, StripChip, S};
+use crate::{Ball, CalRow, DayHead, GridEvent, HourLabel, ListItem, MiniDay, MonthCell, MonthChip, StripChip, YearDay, YearMonth, S};
 use chrono::Datelike;
 use slint::{Color, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
@@ -49,6 +49,7 @@ impl App {
             View::Week => week_title(self.week_start()),
             View::Day => format!("{}, {} {}, {}", DAYS[weekday(a) as usize], month_name(month0(a)), a.day(), a.year()),
             View::Month => format!("{} {}", month_name(month0(a)), a.year()),
+            View::Year => a.year().to_string(),
             View::List => "Upcoming".into(),
         }
     }
@@ -60,6 +61,7 @@ impl App {
             View::Month => jalali_month_label(local(a.year(), a.month(), 1, 0, 0), add_days(add_months(local(a.year(), a.month(), 1, 0, 0), 1), -1), true),
             View::Week => jalali_month_label(self.week_start(), add_days(self.week_start(), 6), true),
             View::Day => jalali_month_label(a, a, true),
+            View::Year => format!("{}–{}", jalali_of(local(a.year(), 1, 1, 0, 0)).0, jalali_of(local(a.year(), 12, 31, 0, 0)).0),
             View::List => String::new(),
         }
     }
@@ -72,6 +74,7 @@ impl App {
             View::Week => (((ms(week_start_of(st.anchor, st.settings.week_start)) - ms(week_start_of(t, st.settings.week_start))) as f64 / (7.0 * DAY_MS as f64)).round() as i64, "w"),
             View::Day => (((ms(st.anchor) - ms(t)) as f64 / DAY_MS as f64).round() as i64, "d"),
             View::Month => ((st.anchor.year() - t.year()) as i64 * 12 + st.anchor.month() as i64 - t.month() as i64, "mo"),
+            View::Year => ((st.anchor.year() - t.year()) as i64, "y"),
             View::List => (0, ""),
         };
         if n == 0 { String::new() } else { format!("{}{n}{unit}", if n > 0 { "+" } else { "" }) }
@@ -121,6 +124,7 @@ impl App {
             View::Day => 1,
             View::Month => 2,
             View::List => 3,
+            View::Year => 4,
         });
         g.set_title(self.title_for().into());
         g.set_subtitle(if shamsi { self.subtitle_for().into() } else { "".into() });
@@ -155,6 +159,7 @@ impl App {
                 }
             }
             View::Month => self.render_month(&shown),
+            View::Year => self.render_year(&shown),
             View::List => self.render_list(&shown),
         }
     }
@@ -351,6 +356,43 @@ impl App {
         strip_h
     }
 
+    /// Twelve small months; days with events get a dot.
+    fn render_year(&self, shown: &[CalEvent]) {
+        let ui = self.ui();
+        let g = ui.global::<S>();
+        let st = self.st.borrow();
+        let year = st.anchor.year();
+        let (today, ws) = (now(), st.settings.week_start);
+        let busy = busy_days(shown, local(year, 1, 1, 0, 0), local(year + 1, 1, 1, 0, 0));
+        g.set_year_dows(model(week_day_names(ws).iter().map(|d| ss(&d[..1])).collect()));
+        let months = (1..=12)
+            .map(|m| {
+                let first = local(year, m, 1, 0, 0);
+                let days = month_cells(first, ws)
+                    .into_iter()
+                    .map(|d| {
+                        if d.month() != m {
+                            return YearDay::default(); // a blank cell
+                        }
+                        YearDay {
+                            num: d.day() as i32,
+                            today: same_day(d, today),
+                            picked: st.day_shown && same_day(d, st.anchor),
+                            busy: busy.contains(&fmt_key(d)),
+                        }
+                    })
+                    .collect();
+                YearMonth {
+                    name: ss(month_name(month0(first))),
+                    sham: if st.settings.shamsi { jalali_month_label(first, add_days(add_months(first, 1), -1), false).into() } else { ss("") },
+                    current: today.year() == year && today.month() == m,
+                    days: model(days),
+                }
+            })
+            .collect();
+        g.set_year_months(model(months));
+    }
+
     fn render_month(&self, shown: &[CalEvent]) {
         let ui = self.ui();
         let g = ui.global::<S>();
@@ -517,5 +559,39 @@ impl App {
         let recentre = !st.touched && matches!(st.view, View::Week | View::Day);
         drop(st);
         self.render(if recentre && !self.modal_open() && self.shows_today() { Scroll::Now } else { Scroll::Keep });
+    }
+}
+
+/// The days in `from..to` (as yyyy-mm-dd) that have an event.
+fn busy_days(events: &[CalEvent], from: Dt, to: Dt) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for ev in events {
+        let mut d = start_of_day(ev.start).max(from);
+        // an event without a length still marks its day
+        while d < to && (d < ev.end || same_day(d, ev.start)) {
+            out.insert(fmt_key(d));
+            d = add_days(d, 1);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_days_cover_every_day_of_an_event() {
+        let d = |y, m, day, h| local(y, m, day, h, 0);
+        let evs = [
+            CalEvent::simple("a", "all day", "c", d(2026, 3, 1, 0), d(2026, 3, 3, 0), true), // its end is exclusive
+            CalEvent::simple("b", "past midnight", "c", d(2026, 5, 9, 22), d(2026, 5, 10, 1), false),
+            CalEvent::simple("c", "no length", "c", d(2026, 6, 1, 0), d(2026, 6, 1, 0), false),
+            CalEvent::simple("d", "over new year", "c", d(2025, 12, 30, 0), d(2026, 1, 2, 0), true),
+            CalEvent::simple("e", "next year", "c", d(2027, 1, 1, 9), d(2027, 1, 1, 10), false),
+        ];
+        let mut got: Vec<String> = busy_days(&evs, d(2026, 1, 1, 0), d(2027, 1, 1, 0)).into_iter().collect();
+        got.sort();
+        assert_eq!(got, ["2026-01-01", "2026-03-01", "2026-03-02", "2026-05-09", "2026-05-10", "2026-06-01"]);
     }
 }

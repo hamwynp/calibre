@@ -34,6 +34,8 @@ export struct MonthChip { key: string, text: string, time: string, bg: color, fg
 export struct MonthCell { num: string, sham: string, today: bool, out: bool, picked: bool, balls: [Ball], chips: [MonthChip] }
 export struct ListItem { heading: string, heading-sub: string, heading-today: bool, color: color, mon: string, day: string, title: string, sub: string, cur: bool, sel: bool, balls: [Ball], clickable: bool }
 export struct MiniDay { num: string, sham: string, out: bool, today: bool, sel: bool }
+export struct YearDay { num: int, today: bool, picked: bool, busy: bool }
+export struct YearMonth { name: string, sham: string, current: bool, days: [YearDay] }
 export struct CalRow { name: string, color: color, on: bool, cur: bool }
 export struct SelItem { label: string, color: color, has-color: bool }
 export struct Select { label: string, open: bool, idx: int, items: [SelItem], color: color, has-color: bool }
@@ -55,7 +57,7 @@ export global S {
     in property <int> sync-kind;
     in property <string> notice;
     in property <string> offset;
-    // 0 week, 1 day, 2 month, 3 list
+    // 0 week, 1 day, 2 month, 3 list, 4 year
     in property <int> view;
     in property <bool> loading;
     // the window is wide enough for the extras in the header
@@ -104,6 +106,10 @@ export global S {
     in property <[string]> month-dows;
     in property <[MonthCell]> month-cells;
     in-out property <length> month-cell-h: 80px;
+
+    // ---------- year ----------
+    in property <[string]> year-dows;
+    in property <[YearMonth]> year-months;
 
     // ---------- list ----------
     in property <[ListItem]> list-items;
@@ -219,8 +225,10 @@ export global S {
     callback drag-create(int, length, length, int);
     callback drag-allday(int, int, int);
     callback drag-event(string, length, length, int, int, bool);
-    // month / list
+    // month / year / list
     callback cell-click(int);
+    // month 0-11, and the day of the month (0 = the month itself)
+    callback year-click(int, int);
     callback list-click(int);
     callback list-menu(int, length, length);
     // overlays

@@ -24,7 +24,7 @@ from the keyboard, and talks to the Google Calendar API directly, with no server
 
 ## Features
 
-- **Four views**: week, day, month and an "Upcoming" list, with a mini calendar and a
+- **Five views** (pick the one it starts with in the settings): week, day, month, year and an "Upcoming" list, with a mini calendar and a
   per-calendar show/hide sidebar.
 - **Keyboard first**: `h`/`l` to move, `t` for today, `a` to add, `Tab` through events,
   `e`/`y`/`x` to edit, duplicate or delete, `g` to jump to a date. `Ctrl+/` shows every
@@ -107,7 +107,7 @@ Press `Ctrl+/` anywhere in the app for the full list for that screen.
 
 | Everywhere | |
 | --- | --- |
-| `w` `d` `m` `s` | Week, day, month, list (schedule) view |
+| `w` `d` `m` `Y` `s` | Week, day, month, year, list (schedule) view |
 | `H` / `L` | Previous / next week, day or month |
 | `t` | Today |
 | `a` | Add an event |

@@ -90,6 +90,12 @@ fn wire(ui: &AppWindow, app: &A) {
     on!(on_drag_allday, |me, a: i32, b: i32, ph: i32| me.drag_allday(a, b, ph));
     on!(on_drag_event, |me, k: slint::SharedString, dx: f32, dy: f32, col: i32, ph: i32, rs: bool| me.drag_event(&k, dx, dy, col, ph, rs));
     on!(on_cell_click, |me, i: i32| me.cell_click(i));
+    on!(on_year_click, |me, m: i32, day: i32| {
+        // a day opens that day, a month's name (day 0) that month
+        let first = dates::local(chrono::Datelike::year(&me.st.borrow().anchor), m as u32 + 1, 1, 0, 0);
+        if day > 0 { me.set_view(dates::View::Day, Some(dates::add_days(first, day as i64 - 1))) } else { me.set_view(dates::View::Month, Some(first)) }
+        me.focus_root();
+    });
     on!(on_list_click, |me, i: i32| {
         me.st.borrow_mut().cursor = i as usize;
         me.render(Scroll::Keep);
@@ -191,6 +197,7 @@ fn screenshot(out: &str, args: &[String]) -> Result<(), String> {
         st.view = match arg_after(args, "--view").as_deref() {
             Some("day") => dates::View::Day,
             Some("month") => dates::View::Month,
+            Some("year") => dates::View::Year,
             Some("list") => dates::View::List,
             _ => dates::View::Week,
         };

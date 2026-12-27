@@ -61,7 +61,7 @@ pub enum Scroll {
 
 pub struct St {
     pub view: View,
-    /// The date being looked at: week = the week containing it, day = that day, month = the selected day.
+    /// The date being looked at: week = the week containing it, day = that day, month / year = the selected day.
     pub anchor: Dt,
     pub events: Vec<CalEvent>,
     /// Pending tasks (finished ones are never loaded: they just disappear).
@@ -90,7 +90,7 @@ pub struct St {
 
     /// Keyboard cursor over events (Tab) in week / day / month: the key of the current stop.
     pub kcur: Option<String>,
-    /// The day cursor (week / month) only shows once it has been moved; Esc hides it.
+    /// The day cursor (week / month / year) only shows once it has been moved; Esc hides it.
     pub day_shown: bool,
 
     pub hidden: HashSet<String>,
@@ -134,7 +134,7 @@ impl App {
         let anchor = start_of_day(now());
         let zoom = store.get_num(store::ZOOM).map(|z| z as f32).filter(|z| ZOOM_LEVELS.contains(z)).unwrap_or(DEFAULT_ZOOM);
         let st = St {
-            view: View::Week,
+            view: settings.default_view,
             anchor,
             events: vec![],
             tasks: vec![],
@@ -313,6 +313,7 @@ impl App {
                 let c = self.month_cells();
                 (c[0], add_days(c[41], 1))
             }
+            View::Year => (local(anchor.year(), 1, 1, 0, 0), local(anchor.year() + 1, 1, 1, 0, 0)),
             View::List => (self.today(), add_days(self.today(), LIST_DAYS + 1)),
         }
     }
@@ -543,22 +544,26 @@ impl App {
                     let next = add_months(st.anchor, dir as i32);
                     st.anchor = if next.year() == today.year() && next.month() == today.month() { today } else { next };
                 }
+                View::Year => {
+                    let next = add_months(st.anchor, 12 * dir as i32);
+                    st.anchor = if next.year() == today.year() { today } else { next };
+                }
                 View::List => return,
             }
         }
         self.load(self.mode_for_nav(), false);
     }
 
-    /// Week / month view: move the selected day, turning the page when it leaves the week / month.
+    /// Week / month / year view: move the selected day, turning the page when it leaves it.
     fn move_day(self: &Rc<Self>, n: i64) {
         let from = self.cursor_stop().map(|s| s.day).unwrap_or(self.st.borrow().anchor);
         let next = add_days(from, n);
         let same_page = {
             let st = self.st.borrow();
-            if st.view == View::Week {
-                same_day(week_start_of(next, st.settings.week_start), week_start_of(st.anchor, st.settings.week_start))
-            } else {
-                next.month() == st.anchor.month() && next.year() == st.anchor.year()
+            match st.view {
+                View::Week => same_day(week_start_of(next, st.settings.week_start), week_start_of(st.anchor, st.settings.week_start)),
+                View::Year => next.year() == st.anchor.year(),
+                _ => next.month() == st.anchor.month() && next.year() == st.anchor.year(),
             }
         };
         let view = {
@@ -627,7 +632,8 @@ impl App {
         {
             let mut st = self.st.borrow_mut();
             st.kcur = None;
-            st.day_shown = false;
+            // the year view only shows which day was picked by its day cursor
+            st.day_shown = st.view == View::Year;
             st.anchor = start_of_day(d);
             if st.view == View::List {
                 st.view = View::Week;
@@ -796,7 +802,8 @@ impl App {
             View::Week => self.week_days(),
             View::Day => vec![anchor],
             View::Month => self.month_cells(),
-            View::List => vec![],
+            // no event cursor in the year (it only marks busy days) or the list (it has its own)
+            View::Year | View::List => vec![],
         }
     }
 
@@ -862,6 +869,7 @@ impl App {
             let shows_now = match st.view {
                 View::Week => same_day(week_start_of(t, st.settings.week_start), ws),
                 View::Month => t.year() == st.anchor.year() && t.month() == st.anchor.month(),
+                View::Year => t.year() == st.anchor.year(),
                 _ => false,
             };
             if shows_now {
@@ -872,7 +880,7 @@ impl App {
     }
 
     fn sideways(self: &Rc<Self>, dir: i64) {
-        if matches!(self.st.borrow().view, View::Week | View::Month) {
+        if matches!(self.st.borrow().view, View::Week | View::Month | View::Year) {
             self.move_day(dir);
         }
     }
@@ -880,7 +888,7 @@ impl App {
     fn vertical(self: &Rc<Self>, dir: i64) {
         let view = self.st.borrow().view;
         match view {
-            View::Month => self.move_day(7 * dir),
+            View::Month | View::Year => self.move_day(7 * dir),
             View::List => {
                 {
                     let mut st = self.st.borrow_mut();
@@ -957,7 +965,7 @@ impl App {
                     self.open_row_in_google();
                 } else if let Some(ev) = self.cursor_event() {
                     self.start_edit(ev);
-                } else if matches!(view, View::Month | View::Week) && self.st.borrow().day_shown {
+                } else if matches!(view, View::Month | View::Week | View::Year) && self.st.borrow().day_shown {
                     let a = self.st.borrow().anchor;
                     self.set_view(View::Day, Some(a));
                 }
@@ -997,7 +1005,7 @@ impl App {
             "d" => match view {
                 View::List => self.dismiss_selection_or_cursor(),
                 View::Day => self.set_view(View::Week, None),
-                // the day of the selected event; in the month view otherwise the selected day
+                // the day of the selected event; in the month / year view otherwise the selected day
                 _ => {
                     let d = self.cursor_stop().map(|s| s.day).unwrap_or(self.st.borrow().anchor);
                     self.set_view(View::Day, Some(d));
@@ -1005,6 +1013,7 @@ impl App {
             },
             "g" => self.open_goto(),
             "m" => self.set_view(if view == View::Month { View::Week } else { View::Month }, None),
+            "Y" => self.set_view(if view == View::Year { View::Week } else { View::Year }, None),
             "w" => self.set_view(View::Week, None),
             "s" => self.set_view(if view == View::List { View::Week } else { View::List }, None),
             "v" => self.open_picker(),
@@ -1046,6 +1055,7 @@ impl App {
             "view-day" => self.set_view(View::Day, None),
             "view-week" => self.set_view(View::Week, None),
             "view-month" => self.set_view(View::Month, None),
+            "view-year" => self.set_view(View::Year, None),
             "view-list" => self.set_view(View::List, None),
             "notice" => {
                 self.st.borrow_mut().notice.clear();
