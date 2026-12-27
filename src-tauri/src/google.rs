@@ -848,12 +848,18 @@ pub async fn google_update(app: AppHandle, st: State<'_, GoogleState>, args: Upd
     Ok(())
 }
 
+/// Google refuses a POST without a Content-Length (error 411), and reqwest leaves it out when
+/// there is no body.
+fn move_request(client: &reqwest::Client, url: reqwest::Url, destination: &str) -> reqwest::RequestBuilder {
+    client.post(url).query(&[("destination", destination)]).header(reqwest::header::CONTENT_LENGTH, 0)
+}
+
 /// Move an event (or a whole series, by its series id) to another calendar. Its id stays the same.
 #[tauri::command]
 pub async fn google_move(app: AppHandle, st: State<'_, GoogleState>, calendar_id: String, event_id: String, destination: String) -> Result<(), String> {
     let mut url = event_url(&calendar_id, &event_id)?;
     url.path_segments_mut().map_err(|_| "bad url".to_string())?.push("move");
-    send(&app, &st, st.client.post(url).query(&[("destination", destination.as_str())])).await?;
+    send(&app, &st, move_request(&st.client, url, &destination)).await?;
     Ok(())
 }
 
@@ -1266,5 +1272,28 @@ mod tests {
         .unwrap();
         assert_eq!(serde_json::to_value(&t).unwrap()["startTimeZone"], "Europe/London");
         assert!(t.end_time_zone.is_none() && !t.all_day);
+    }
+
+    #[test]
+    fn a_move_says_its_body_is_empty() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = reqwest::Url::parse(&format!("http://{}/move", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut got = vec![];
+            let mut buf = [0u8; 1024];
+            while !got.ends_with(b"\r\n\r\n") {
+                let n = s.read(&mut buf).unwrap();
+                assert!(n > 0, "connection closed early");
+                got.extend_from_slice(&buf[..n]);
+            }
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            String::from_utf8(got).unwrap().to_lowercase()
+        });
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        rt.block_on(move_request(&reqwest::Client::new(), url, "work@x").send()).unwrap();
+        let sent = server.join().unwrap();
+        assert!(sent.starts_with("post /move?destination=work%40x "), "{sent}");
+        assert_eq!(sent.matches("content-length: 0\r\n").count(), 1, "{sent}");
     }
 }
